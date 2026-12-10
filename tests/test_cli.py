@@ -1,5 +1,7 @@
 """CLI behavior through Typer's CliRunner. These tests never bind a port."""
 
+import re
+
 from typer.testing import CliRunner
 
 from arr_mcp import __version__
@@ -57,15 +59,17 @@ def test_version_exits_without_configuration():
 
 
 def test_help_lists_the_transport_options():
-    result = runner.invoke(app, ["--help"], env=_env())
+    result = runner.invoke(
+        app,
+        ["--help"],
+        env=_env(COLUMNS="120", TERM="dumb", NO_COLOR="1"),
+    )
     assert result.exit_code == 0
-    assert "--transport" in result.stdout
-    assert "--host" in result.stdout
-    assert "--port" in result.stdout
-    assert "--http-path" in result.stdout
-    assert "--version" in result.stdout
-    assert "MCP_TRANSPORT" in result.stdout
-    assert "MCP_HTTP_PATH" in result.stdout
+    text = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+    for flag in ("--transport", "--host", "--port", "--http-path", "--version"):
+        assert flag in text, text
+    assert "MCP_TRANSPORT" in text
+    assert "MCP_HTTP_PATH" in text
 
 
 def test_http_without_token_exits_nonzero():
