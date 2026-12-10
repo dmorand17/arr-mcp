@@ -14,6 +14,16 @@ def _base(monkeypatch) -> None:
         "RADARR_URL",
         "RADARR_API_KEY",
         "ARR_HTTP_TIMEOUT",
+        "MCP_OAUTH_PROVIDER",
+        "MCP_PUBLIC_URL",
+        "MCP_JWT_SIGNING_KEY",
+        "MCP_OAUTH_STORAGE",
+        "MCP_GITHUB_CLIENT_ID",
+        "MCP_GITHUB_CLIENT_SECRET",
+        "MCP_GITHUB_ALLOWLIST",
+        "MCP_GOOGLE_CLIENT_ID",
+        "MCP_GOOGLE_CLIENT_SECRET",
+        "MCP_GOOGLE_ALLOWLIST",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -113,6 +123,58 @@ def test_url_prefix_is_preserved():
     )
     assert normalize_http_path("/") == "/"
     assert normalize_http_path("/custom/") == "/custom"
+
+
+def _oauth_env(monkeypatch, provider: str) -> None:
+    _base(monkeypatch)
+    monkeypatch.setenv("SONARR_URL", "http://sonarr.test")
+    monkeypatch.setenv("SONARR_API_KEY", SONARR_KEY)
+    monkeypatch.setenv("MCP_TRANSPORT", "http")
+    monkeypatch.setenv("MCP_AUTH_TOKEN", TOKEN)
+    monkeypatch.setenv("MCP_OAUTH_PROVIDER", provider)
+    monkeypatch.setenv("MCP_PUBLIC_URL", "https://mcp.example.com")
+    monkeypatch.setenv("MCP_JWT_SIGNING_KEY", "jwt-signing-key-0123456789")
+    monkeypatch.setenv("MCP_OAUTH_STORAGE", "/var/lib/arr-mcp/oauth")
+
+
+def test_oauth_allowlist_must_be_non_empty(monkeypatch):
+    _oauth_env(monkeypatch, "github")
+    monkeypatch.setenv("MCP_GITHUB_CLIENT_ID", "client-id")
+    monkeypatch.setenv("MCP_GITHUB_CLIENT_SECRET", "super-secret-client")
+    try:
+        load_settings()
+    except ConfigError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("empty GitHub allowlist was accepted")
+    assert "MCP_GITHUB_ALLOWLIST" in message
+    assert "super-secret-client" not in message
+
+    _oauth_env(monkeypatch, "google")
+    monkeypatch.setenv("MCP_GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setenv("MCP_GOOGLE_CLIENT_SECRET", "super-secret-client")
+    try:
+        load_settings()
+    except ConfigError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("empty Google allowlist was accepted")
+    assert "MCP_GOOGLE_ALLOWLIST" in message
+    assert "super-secret-client" not in message
+
+
+def test_oauth_settings_parse_one_provider(monkeypatch):
+    _oauth_env(monkeypatch, "GitHub")
+    monkeypatch.setenv("MCP_GITHUB_CLIENT_ID", "client-id")
+    monkeypatch.setenv("MCP_GITHUB_CLIENT_SECRET", "super-secret-client")
+    monkeypatch.setenv("MCP_GITHUB_ALLOWLIST", " Ada , ada ,")
+    settings = load_settings(transport="stdio")
+    assert settings.oauth_provider == "github"
+    assert settings.public_url == "https://mcp.example.com"
+    assert settings.github_allowlist == frozenset({"Ada", "ada"})
+    assert settings.google_allowlist == frozenset()
+    assert "super-secret-client" not in repr(settings)
+    assert settings.secret_values().count("super-secret-client") == 1
 
 
 def test_bad_http_path():

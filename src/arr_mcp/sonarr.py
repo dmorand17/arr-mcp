@@ -8,6 +8,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
 from arr_mcp.api import READ, WRITE, download_queue, quality_profiles, root_folders, system_status
+from arr_mcp.auth.identity import log_write
 from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
     as_dicts,
@@ -177,6 +178,7 @@ def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
             monitor: Seasons to monitor: all, future, missing, existing, recent, pilot, firstSeason, lastSeason, or none.
             search_for_missing: Search for missing episodes after adding.
         """
+        log_write("sonarr_add_series")
         mode = (monitor or "all").strip()
         if mode not in _MONITOR:
             allowed = ", ".join(sorted(_MONITOR))
@@ -240,8 +242,9 @@ def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
         """WRITE: queue a Sonarr search for one series or one episode.
 
         This asks Sonarr to search for releases. It does not delete anything
-        or change settings. Pass series_id or episode_id, and only one of them.
+        or change settings.         Pass series_id or episode_id, and only one of them.
         """
+        log_write("sonarr_search")
         if (series_id is None) == (episode_id is None):
             raise ToolError("Pass exactly one of series_id or episode_id")
         if episode_id is not None:

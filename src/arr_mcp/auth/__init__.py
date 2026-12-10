@@ -1,20 +1,12 @@
 """HTTP authentication.
 
-v1 returns a static bearer verifier. ``build_auth`` is the only place that
-chooses the provider, and the server passes that object straight to FastMCP.
+stdio is unauthenticated. HTTP is a static bearer token. When
+MCP_OAUTH_PROVIDER is github or google, that process also runs one FastMCP
+OAuth proxy (GitHubProvider or GoogleProvider). The bearer token is still
+accepted. See docs/oauth-github.md and docs/oauth-google.md.
 
-Later this function can return an OAuth ``AuthProvider`` without changing the
-server. The intended shape is:
-
-- ``GitHubProvider`` for browser sign-in, then ``allow_github_login``
-- ``GoogleProvider`` for browser sign-in, then ``allow_google_email``
-- ``EnvBearerAuth`` still accepted, so clients that only have a bearer token
-  keep working
-
-Those providers need a public base URL (https://mcp.example.com) and a
-persistent ``client_storage`` directory. claude.ai web connectors register an
-OAuth client dynamically; that registration is lost if the container disk is
-ephemeral. See the README roadmap.
+One process cannot advertise two authorization servers. Offering both
+providers means two instances and two hostnames.
 """
 
 from __future__ import annotations
@@ -23,6 +15,7 @@ from fastmcp.server.auth import AuthProvider
 
 from arr_mcp.auth.allowlist import allow_github_login, allow_google_email
 from arr_mcp.auth.bearer import EnvBearerAuth
+from arr_mcp.auth.oauth import build_oauth
 from arr_mcp.config import ConfigError, Settings
 
 __all__ = [
@@ -34,7 +27,7 @@ __all__ = [
 
 
 def build_auth(settings: Settings) -> AuthProvider | None:
-    """Auth for this process. stdio is unauthenticated. HTTP is bearer-only in v1."""
+    """Auth for this process. stdio stays open. HTTP never starts without a token."""
     if settings.transport != "http":
         return None
     if not settings.auth_token:
@@ -42,4 +35,6 @@ def build_auth(settings: Settings) -> AuthProvider | None:
             "Refusing to start HTTP transport without MCP_AUTH_TOKEN. "
             "Set a long random bearer token; the server will not listen without one."
         )
-    return EnvBearerAuth(settings.auth_token)
+    if settings.oauth_provider is None:
+        return EnvBearerAuth(settings.auth_token)
+    return build_oauth(settings)

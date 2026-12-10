@@ -8,6 +8,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
 from arr_mcp.api import READ, WRITE, download_queue, quality_profiles, root_folders, system_status
+from arr_mcp.auth.identity import log_write
 from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
     as_dicts,
@@ -155,6 +156,7 @@ def register_radarr(mcp: FastMCP, client: ArrClient) -> None:
             monitored: Monitor the movie.
             search_for_movie: Search for the movie after adding.
         """
+        log_write("radarr_add_movie")
         found = as_dicts(
             await client.get("/movie/lookup", params={"term": f"tmdb:{tmdb_id}"}),
             "Lookup",
@@ -210,6 +212,7 @@ def register_radarr(mcp: FastMCP, client: ArrClient) -> None:
         This asks Radarr to search for a release. It does not delete anything
         or change settings.
         """
+        log_write("radarr_search")
         queued = await client.post(
             "/command", json={"name": "MoviesSearch", "movieIds": [movie_id]}
         )

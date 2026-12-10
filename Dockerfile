@@ -20,7 +20,8 @@ COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable \
     && uv cache clean \
-    && chown -R app:app /app
+    && mkdir -p /var/lib/arr-mcp/oauth \
+    && chown -R app:app /app /var/lib/arr-mcp
 
 USER app
 EXPOSE 8000

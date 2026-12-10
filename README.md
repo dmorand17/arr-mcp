@@ -192,7 +192,7 @@ Claude Desktop can use the same URL and `Authorization: Bearer` header when it i
 
 ## Security
 
-- HTTP mode listens on `0.0.0.0` and requires `Authorization: Bearer <MCP_AUTH_TOKEN>` on every request to the MCP endpoint. The path is `/` (`MCP_HTTP_PATH`), so the public URL has no extra path segment. v1 auth is that static bearer token. GitHub and Google sign-in are on the roadmap and are not enabled.
+- HTTP mode listens on `0.0.0.0` and requires a credential on every request to the MCP endpoint. The path is `/` (`MCP_HTTP_PATH`), so the public URL has no extra path segment. `Authorization: Bearer <MCP_AUTH_TOKEN>` always works. Set `MCP_OAUTH_PROVIDER` to `github` or `google` to add browser sign-in for that one provider. Step-by-step setup is in [docs/oauth-github.md](docs/oauth-github.md) and [docs/oauth-google.md](docs/oauth-google.md). The callback on either provider is `https://mcp.example.com/auth/callback`.
 - The server exits with status 2 if `MCP_AUTH_TOKEN` is missing, before it binds the port. Generate one with `openssl rand -hex 32`. Use at least 16 characters; shorter tokens log a warning and still work.
 - A request without the bearer token gets HTTP 401. Check with:
 
@@ -243,7 +243,17 @@ A browser login policy is a poor fit for an agent. Use the service token for tho
 | `MCP_HOST` | HTTP | Bind address. Default `0.0.0.0`, so a tunnel or another container can connect. |
 | `MCP_PORT` | HTTP | Default `8000`. |
 | `MCP_HTTP_PATH` | HTTP | Streamable HTTP path. Default `/`. `--http-path` overrides this. |
-| `MCP_AUTH_TOKEN` | HTTP | Bearer token. HTTP mode refuses to start when this is unset. |
+| `MCP_AUTH_TOKEN` | HTTP | Bearer token. HTTP mode refuses to start when this is unset. Still accepted when OAuth is on. |
+| `MCP_OAUTH_PROVIDER` | No | `github` or `google`. Unset keeps HTTP bearer-only. One process runs one provider. |
+| `MCP_PUBLIC_URL` | With OAuth | Public origin, `https://mcp.example.com`. No path. |
+| `MCP_JWT_SIGNING_KEY` | With OAuth | Encrypts the OAuth store and signs issued tokens. At least 16 characters. `openssl rand -hex 32`. |
+| `MCP_OAUTH_STORAGE` | With OAuth | Absolute directory for the encrypted store. Default `/var/lib/arr-mcp/oauth`. |
+| `MCP_GITHUB_CLIENT_ID` | GitHub OAuth | OAuth App client id. |
+| `MCP_GITHUB_CLIENT_SECRET` | GitHub OAuth | OAuth App client secret. |
+| `MCP_GITHUB_ALLOWLIST` | GitHub OAuth | Comma-separated GitHub usernames. Empty refuses to start. |
+| `MCP_GOOGLE_CLIENT_ID` | Google OAuth | Web client id. |
+| `MCP_GOOGLE_CLIENT_SECRET` | Google OAuth | Web client secret. |
+| `MCP_GOOGLE_ALLOWLIST` | Google OAuth | Comma-separated emails. Empty refuses to start. |
 | `ARR_HTTP_TIMEOUT` | No | Seconds for each Sonarr/Radarr call. Default `30`. |
 
 Copy `.env.example` to `.env` for local runs. `.env` is gitignored.
@@ -304,15 +314,23 @@ ingress:
 
 In the Cloudflare dashboard, add the public hostname `mcp.example.com` on the tunnel you already run (or a CNAME to `<tunnel-id>.cfargotunnel.com` if you manage DNS yourself).
 
+## Sign-in
+
+`build_auth()` is the only place that selects HTTP auth.
+
+- No `MCP_OAUTH_PROVIDER`: `EnvBearerAuth` and `MCP_AUTH_TOKEN`.
+- `MCP_OAUTH_PROVIDER=github`: FastMCP `GitHubProvider`, then `allow_github_login` on the `login` claim. Usernames in `MCP_GITHUB_ALLOWLIST`. The static token is checked first.
+- `MCP_OAUTH_PROVIDER=google`: FastMCP `GoogleProvider`, then `allow_google_email` on the `email` claim. Addresses in `MCP_GOOGLE_ALLOWLIST`. An unverified email is rejected. The static token is checked first.
+
+An enabled provider with an empty allowlist refuses to start. A person who is not listed is rejected after the upstream login succeeds. Guides: [docs/oauth-github.md](docs/oauth-github.md) and [docs/oauth-google.md](docs/oauth-google.md).
+
+OAuth is what [claude.ai](https://claude.ai) web custom connectors need: they discover the server, register a client, and complete a browser login. FastMCP keeps that registration in an encrypted `FileTreeStore` on a persistent volume, `/var/lib/arr-mcp/oauth`. The public base URL for both providers is `https://mcp.example.com`, and the callback is `https://mcp.example.com/auth/callback`.
+
+Protected-resource metadata lists one authorization server. Each provider owns one `/authorize`, one `/token`, and one `/auth/callback`. Offering GitHub and Google means two processes and two hostnames, not a second button on this server.
+
 ## Roadmap
 
-v1 is static bearer-token auth only. `build_auth()` in `arr_mcp.auth` is the only place that selects the provider, and today it returns `EnvBearerAuth`. OAuth is not wired up.
-
-1. **GitHub OAuth.** Sign-in through FastMCP's `GitHubProvider` (`fastmcp.server.auth.providers.github`), restricted to an allowlist of GitHub usernames. `allow_github_login` already checks the `login` claim and rejects an empty allowlist. Keep `EnvBearerAuth` and `MCP_AUTH_TOKEN` as a fallback for clients that cannot run an OAuth flow.
-
-2. **Google OAuth.** Sign-in through FastMCP's `GoogleProvider` (`fastmcp.server.auth.providers.google`), restricted to an allowlist of Google email addresses. `allow_google_email` checks the `email` claim. The same static token remains the fallback for non-OAuth clients.
-
-OAuth is what [claude.ai](https://claude.ai) web custom connectors need: they discover the server, register a client, and complete a browser login. FastMCP stores that registration and the issued tokens in `client_storage` (a disk store when you do not pass one). The container filesystem is ephemeral, so that store needs a persistent volume, for example `/var/lib/arr-mcp/oauth`, or the connector has to register again after every restart. The public base URL for both providers is `https://mcp.example.com`.
+Browser sign-in for one provider per process is in place. A single URL that offers both GitHub and Google would be a custom authorization server, and this project does not ship one.
 
 ## Tests
 
@@ -325,13 +343,14 @@ uv run pytest
 
 CI on `main` and on pull requests runs those checks on Python 3.14 and builds the Docker image without pushing it. Pushes to `main`, and tags named `v*`, publish the image to GHCR. Dependabot opens weekly update PRs for Python (`uv`), GitHub Actions, and the Docker base image. Minor and patch updates are grouped.
 
-The suite mocks Sonarr and Radarr with respx, checks that HTTP mode is bearer-only, and starts the server on stdio and on streamable HTTP. The HTTP checks cover the root path, a custom `MCP_HTTP_PATH`, a 401 when the bearer token is missing, and a refusal to start when `MCP_AUTH_TOKEN` is unset.
+The suite mocks Sonarr and Radarr with respx, checks bearer auth and the OAuth allowlist, and starts the server on stdio and on streamable HTTP. The HTTP checks cover the root path, a custom `MCP_HTTP_PATH`, a 401 when the bearer token is missing, and a refusal to start when `MCP_AUTH_TOKEN` is unset or an OAuth allowlist is empty.
 
 ## What you fill in
 
 - `SONARR_API_KEY` and `RADARR_API_KEY` from each app's Settings → General → Security. Omit one pair if you only run one app.
 - `SONARR_URL` and `RADARR_URL` when you are not using the compose service names. On the host those are `http://127.0.0.1:8989` and `http://127.0.0.1:7878`.
 - `MCP_AUTH_TOKEN` for any HTTP or tunnel deployment (`openssl rand -hex 32`).
+- For browser sign-in, one of `MCP_OAUTH_PROVIDER=github` or `google`, plus `MCP_PUBLIC_URL`, `MCP_JWT_SIGNING_KEY`, that provider's client id and secret, and a non-empty allowlist. See the docs linked above.
 - `MEDIA_NETWORK` so compose joins the network where the `sonarr` and `radarr` containers already live.
 - The ingress rule above on the tunnel you already run, plus the hostname `mcp.example.com`.
 - Optionally, a Cloudflare Access service token and the `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers on remote clients.

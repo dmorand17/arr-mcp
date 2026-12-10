@@ -32,6 +32,12 @@ async def test_readme_documents_every_tool_and_the_public_url():
     assert "persistent volume" in readme
     assert "allowlist" in readme
     assert "## Roadmap" in readme
+    for name in ("docs/oauth-github.md", "docs/oauth-google.md"):
+        guide = (ROOT / name).read_text()
+        assert "https://mcp.example.com/auth/callback" in guide
+        assert "MCP_AUTH_TOKEN" in guide
+        assert "dougie" not in guide.casefold()
+        assert "allowlist" in guide.casefold()
     assert "http://sonarr:8989" in compose
     assert "http://radarr:7878" in compose
     assert "0.0.0.0" in compose

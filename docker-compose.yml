@@ -3,9 +3,11 @@
 # (often <compose-project>_default). Cloudflared on that network reaches
 # http://arr-mcp:8000. The process binds 0.0.0.0 inside the container.
 #
-# v1 auth is the static bearer token, so there is no OAuth state to persist.
-# GitHub or Google sign-in (see the README roadmap) will need a volume for
-# FastMCP's client and token store.
+# Auth is the static bearer token. Set MCP_OAUTH_PROVIDER to github or google
+# to add one browser sign-in provider on this process. The volume holds
+# FastMCP's encrypted client and token store. See docs/oauth-github.md and
+# docs/oauth-google.md. One provider per process; a second provider is a
+# second hostname.
 
 services:
   arr-mcp:
@@ -19,6 +21,16 @@ services:
       MCP_PORT: "8000"
       MCP_HTTP_PATH: "/"
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN}
+      MCP_OAUTH_STORAGE: /var/lib/arr-mcp/oauth
+      # MCP_OAUTH_PROVIDER: github
+      # MCP_PUBLIC_URL: https://mcp.example.com
+      # MCP_JWT_SIGNING_KEY: ${MCP_JWT_SIGNING_KEY}
+      # MCP_GITHUB_CLIENT_ID: ${MCP_GITHUB_CLIENT_ID}
+      # MCP_GITHUB_CLIENT_SECRET: ${MCP_GITHUB_CLIENT_SECRET}
+      # MCP_GITHUB_ALLOWLIST: your-github-username
+      # MCP_GOOGLE_CLIENT_ID: ${MCP_GOOGLE_CLIENT_ID}
+      # MCP_GOOGLE_CLIENT_SECRET: ${MCP_GOOGLE_CLIENT_SECRET}
+      # MCP_GOOGLE_ALLOWLIST: you@example.com
       SONARR_URL: http://sonarr:8989
       SONARR_API_KEY: ${SONARR_API_KEY}
       RADARR_URL: http://radarr:7878
@@ -26,8 +38,13 @@ services:
     # Uncomment when cloudflared runs on the host instead of this network.
     # ports:
     #   - "127.0.0.1:8000:8000"
+    volumes:
+      - arr-mcp-oauth:/var/lib/arr-mcp/oauth
     networks:
       - media
+
+volumes:
+  arr-mcp-oauth:
 
 networks:
   media:
