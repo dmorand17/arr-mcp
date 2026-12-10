@@ -52,7 +52,7 @@ export MCP_GOOGLE_ALLOWLIST=you@example.com,friend@example.com
 export MCP_OAUTH_STORAGE=/var/lib/arr-mcp/oauth
 ```
 
-Addresses are matched case-insensitively. HTTP mode exits with status 2 when the token is missing, and when the provider is set but the allowlist, client id, client secret, public URL, or signing key is missing.
+Addresses are matched case-insensitively. HTTP mode exits with status 2 when the token is missing, and when the provider is set but the allowlist, client id, client secret, public URL, or signing key is missing. `docker-compose.yml` reads these names from `.env`. An empty `MCP_OAUTH_PROVIDER` leaves OAuth off.
 
 Compose mounts a volume at the storage path so a container restart does not drop client registrations. The directory is created in the image as uid 10001. Write tools log the Google email (or `owner` for the static token) and do not log the token or the client secret.
 

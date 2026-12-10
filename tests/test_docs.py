@@ -38,7 +38,7 @@ async def test_readme_documents_every_tool_and_the_public_url():
         assert "MCP_AUTH_TOKEN" in guide
         assert "dougie" not in guide.casefold()
         assert "allowlist" in guide.casefold()
-    assert "http://sonarr:8989" in compose
-    assert "http://radarr:7878" in compose
-    assert "0.0.0.0" in compose
-    assert 'MCP_HTTP_PATH: "/"' in compose
+    assert "${SONARR_URL:-http://sonarr:8989}" in compose
+    assert "${RADARR_URL:-http://radarr:7878}" in compose
+    assert "${MCP_HOST:-0.0.0.0}" in compose
+    assert "${MCP_HTTP_PATH:-/}" in compose

@@ -43,7 +43,7 @@ export MCP_GITHUB_ALLOWLIST=your-github-username,a-friend
 export MCP_OAUTH_STORAGE=/var/lib/arr-mcp/oauth
 ```
 
-`MCP_GITHUB_ALLOWLIST` is comma-separated. Whitespace around names is ignored. HTTP mode still exits with status 2 when `MCP_AUTH_TOKEN` is unset, and it also exits when the provider is set and the allowlist, client id, client secret, public URL, or signing key is missing.
+`MCP_GITHUB_ALLOWLIST` is comma-separated. Whitespace around names is ignored. HTTP mode still exits with status 2 when `MCP_AUTH_TOKEN` is unset, and it also exits when the provider is set and the allowlist, client id, client secret, public URL, or signing key is missing. `docker-compose.yml` reads these names from `.env`. An empty `MCP_OAUTH_PROVIDER` leaves OAuth off.
 
 Compose mounts a volume at the storage path. The image creates that directory owned by uid 10001, so a new named volume is writable by the process. Write tools log the GitHub login (or `owner` for the static token). They do not log the token or the client secret.
 

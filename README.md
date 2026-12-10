@@ -27,36 +27,11 @@ The banner and icon are original artwork for this project.
 
 ## Quick start
 
-Add the service to the Compose file that already runs `sonarr` and `radarr`. On that shared network the app names resolve as `http://sonarr:8989` and `http://radarr:7878`.
+Copy `.env.example` to `.env` and set `MCP_AUTH_TOKEN`, `SONARR_API_KEY`, and `RADARR_API_KEY`. `docker-compose.yml` passes every variable in that file into the container. `SONARR_URL` and `RADARR_URL` default to `http://sonarr:8989` and `http://radarr:7878`. Leave `MCP_OAUTH_PROVIDER` empty for bearer-token only.
+
+The service uses Compose's default network. Those hostnames resolve when Sonarr and Radarr are in the same Compose project. Copy the `arr-mcp` service into that project, or run this file there. Uncomment `build: .` only if you want to build from this checkout instead of pulling the image.
 
 ```bash
-export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
-export SONARR_API_KEY=your-sonarr-api-key
-export RADARR_API_KEY=your-radarr-api-key
-```
-
-```yaml
-services:
-  arr-mcp:
-    image: ghcr.io/dmorand17/arr-mcp:latest
-    # build: ./arr-mcp
-    restart: unless-stopped
-    environment:
-      MCP_TRANSPORT: http
-      MCP_HOST: 0.0.0.0
-      MCP_PORT: "8000"
-      MCP_HTTP_PATH: "/"
-      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN}
-      SONARR_URL: http://sonarr:8989
-      SONARR_API_KEY: ${SONARR_API_KEY}
-      RADARR_URL: http://radarr:7878
-      RADARR_API_KEY: ${RADARR_API_KEY}
-```
-
-`docker-compose.yml` in this repo is that service for when Sonarr and Radarr live in another Compose project. Set `MEDIA_NETWORK` to their network (`docker network ls`, often `<project>_default`). Uncomment `build: .` in that file only if you want to build from this checkout instead of pulling the image.
-
-```bash
-export MEDIA_NETWORK=your_network_name
 docker compose pull arr-mcp
 docker compose up -d
 ```
@@ -76,14 +51,6 @@ Clients use `https://mcp.example.com` and `Authorization: Bearer <MCP_AUTH_TOKEN
 ## Container image
 
 Pushes to `main` publish `ghcr.io/dmorand17/arr-mcp:latest` and `ghcr.io/dmorand17/arr-mcp:sha-<short>`. A git tag `v1.2.3` also publishes `1.2.3` and `1.2`. Images are `linux/amd64` and `linux/arm64`.
-
-The repository is private, so the package is private until you change it. Log in once with a personal access token or fine-grained token that has `read:packages`:
-
-```bash
-docker login ghcr.io -u YOUR_GITHUB_USERNAME
-```
-
-Use the token as the password. To skip that login on other machines, open the package settings for `dmorand17/arr-mcp` and change the visibility to public.
 
 Pull, or move an already running service onto a newer publish:
 
@@ -192,7 +159,7 @@ Claude Desktop can use the same URL and `Authorization: Bearer` header when it i
 
 ## Security
 
-- HTTP mode listens on `0.0.0.0` and requires a credential on every request to the MCP endpoint. The path is `/` (`MCP_HTTP_PATH`), so the public URL has no extra path segment. `Authorization: Bearer <MCP_AUTH_TOKEN>` always works. Set `MCP_OAUTH_PROVIDER` to `github` or `google` to add browser sign-in for that one provider. Step-by-step setup is in [docs/oauth-github.md](docs/oauth-github.md) and [docs/oauth-google.md](docs/oauth-google.md). The callback on either provider is `https://mcp.example.com/auth/callback`.
+- HTTP mode listens on `0.0.0.0` and requires a credential on every request to the MCP endpoint. The path is `/` (`MCP_HTTP_PATH`), so the public URL has no extra path segment. `Authorization: Bearer <MCP_AUTH_TOKEN>` always works. Set `MCP_OAUTH_PROVIDER` to `github` or `google` to add browser sign-in for that one provider. An empty value leaves OAuth off. Step-by-step setup is in [docs/oauth-github.md](docs/oauth-github.md) and [docs/oauth-google.md](docs/oauth-google.md). The callback on either provider is `https://mcp.example.com/auth/callback`.
 - The server exits with status 2 if `MCP_AUTH_TOKEN` is missing, before it binds the port. Generate one with `openssl rand -hex 32`. Use at least 16 characters; shorter tokens log a warning and still work.
 - A request without the bearer token gets HTTP 401. Check with:
 
@@ -244,7 +211,7 @@ A browser login policy is a poor fit for an agent. Use the service token for tho
 | `MCP_PORT` | HTTP | Default `8000`. |
 | `MCP_HTTP_PATH` | HTTP | Streamable HTTP path. Default `/`. `--http-path` overrides this. |
 | `MCP_AUTH_TOKEN` | HTTP | Bearer token. HTTP mode refuses to start when this is unset. Still accepted when OAuth is on. |
-| `MCP_OAUTH_PROVIDER` | No | `github` or `google`. Unset keeps HTTP bearer-only. One process runs one provider. |
+| `MCP_OAUTH_PROVIDER` | No | `github` or `google`. Empty or unset keeps HTTP bearer-only. One process runs one provider. |
 | `MCP_PUBLIC_URL` | With OAuth | Public origin, `https://mcp.example.com`. No path. |
 | `MCP_JWT_SIGNING_KEY` | With OAuth | Encrypts the OAuth store and signs issued tokens. At least 16 characters. `openssl rand -hex 32`. |
 | `MCP_OAUTH_STORAGE` | With OAuth | Absolute directory for the encrypted store. Default `/var/lib/arr-mcp/oauth`. |
@@ -318,7 +285,7 @@ In the Cloudflare dashboard, add the public hostname `mcp.example.com` on the tu
 
 `build_auth()` is the only place that selects HTTP auth.
 
-- No `MCP_OAUTH_PROVIDER`: `EnvBearerAuth` and `MCP_AUTH_TOKEN`.
+- Empty or unset `MCP_OAUTH_PROVIDER`: `EnvBearerAuth` and `MCP_AUTH_TOKEN`.
 - `MCP_OAUTH_PROVIDER=github`: FastMCP `GitHubProvider`, then `allow_github_login` on the `login` claim. Usernames in `MCP_GITHUB_ALLOWLIST`. The static token is checked first.
 - `MCP_OAUTH_PROVIDER=google`: FastMCP `GoogleProvider`, then `allow_google_email` on the `email` claim. Addresses in `MCP_GOOGLE_ALLOWLIST`. An unverified email is rejected. The static token is checked first.
 
@@ -327,6 +294,13 @@ An enabled provider with an empty allowlist refuses to start. A person who is no
 OAuth is what [claude.ai](https://claude.ai) web custom connectors need: they discover the server, register a client, and complete a browser login. FastMCP keeps that registration in an encrypted `FileTreeStore` on a persistent volume, `/var/lib/arr-mcp/oauth`. The public base URL for both providers is `https://mcp.example.com`, and the callback is `https://mcp.example.com/auth/callback`.
 
 Protected-resource metadata lists one authorization server. Each provider owns one `/authorize`, one `/token`, and one `/auth/callback`. Offering GitHub and Google means two processes and two hostnames, not a second button on this server.
+
+## Limitations
+
+- Sonarr and Radarr only. Lidarr, Readarr, Prowlarr, and download clients are not supported.
+- No delete, settings, or indexer tools.
+- One OAuth provider per process. Offering GitHub and Google means two deployments.
+- Requires Python 3.14 or newer when run outside the container.
 
 ## Roadmap
 
@@ -347,10 +321,9 @@ The suite mocks Sonarr and Radarr with respx, checks bearer auth and the OAuth a
 
 ## What you fill in
 
-- `SONARR_API_KEY` and `RADARR_API_KEY` from each app's Settings → General → Security. Omit one pair if you only run one app.
-- `SONARR_URL` and `RADARR_URL` when you are not using the compose service names. On the host those are `http://127.0.0.1:8989` and `http://127.0.0.1:7878`.
+- `SONARR_API_KEY` and `RADARR_API_KEY` from each app's Settings → General → Security. The server accepts one app or both. `docker-compose.yml` requires both keys.
+- `SONARR_URL` and `RADARR_URL` when you are not using the compose service names. On the host those are `http://127.0.0.1:8989` and `http://127.0.0.1:7878`. Compose defaults are `http://sonarr:8989` and `http://radarr:7878`.
 - `MCP_AUTH_TOKEN` for any HTTP or tunnel deployment (`openssl rand -hex 32`).
-- For browser sign-in, one of `MCP_OAUTH_PROVIDER=github` or `google`, plus `MCP_PUBLIC_URL`, `MCP_JWT_SIGNING_KEY`, that provider's client id and secret, and a non-empty allowlist. See the docs linked above.
-- `MEDIA_NETWORK` so compose joins the network where the `sonarr` and `radarr` containers already live.
+- For browser sign-in, `MCP_OAUTH_PROVIDER=github` or `google`, plus `MCP_PUBLIC_URL`, `MCP_JWT_SIGNING_KEY`, that provider's client id and secret, and a non-empty allowlist. Leave `MCP_OAUTH_PROVIDER` empty for the bearer token only. See the docs linked above.
 - The ingress rule above on the tunnel you already run, plus the hostname `mcp.example.com`.
 - Optionally, a Cloudflare Access service token and the `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers on remote clients.
