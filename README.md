@@ -14,6 +14,8 @@
 
 <p align="center">
   <a href="https://github.com/dmorand17/arr-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dmorand17/arr-mcp/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/dmorand17/arr-mcp/actions/workflows/publish.yml"><img alt="Publish" src="https://github.com/dmorand17/arr-mcp/actions/workflows/publish.yml/badge.svg"></a>
+  <a href="https://github.com/dmorand17/arr-mcp/pkgs/container/arr-mcp"><img alt="GHCR" src="https://img.shields.io/badge/ghcr.io-dmorand17%2Farr--mcp-2496ED?style=flat-square&logo=docker&logoColor=white"></a>
   <a href="https://www.python.org/downloads/"><img alt="Python 3.14+" src="https://img.shields.io/badge/Python-3.14%2B-3776AB?style=flat-square&logo=python&logoColor=white"></a>
   <a href="https://github.com/PrefectHQ/fastmcp"><img alt="FastMCP 2.x" src="https://img.shields.io/badge/FastMCP-2.x-5B4DFF?style=flat-square"></a>
   <a href="https://modelcontextprotocol.io"><img alt="MCP stdio and streamable HTTP" src="https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-111827?style=flat-square"></a>
@@ -36,8 +38,8 @@ export RADARR_API_KEY=your-radarr-api-key
 ```yaml
 services:
   arr-mcp:
-    build: ./arr-mcp
-    image: arr-mcp:local
+    image: ghcr.io/dmorand17/arr-mcp:latest
+    # build: ./arr-mcp
     restart: unless-stopped
     environment:
       MCP_TRANSPORT: http
@@ -51,11 +53,12 @@ services:
       RADARR_API_KEY: ${RADARR_API_KEY}
 ```
 
-`build: ./arr-mcp` is the directory that contains this Dockerfile. `docker-compose.yml` in this repo is the same service for when Sonarr and Radarr live in another Compose project: set `MEDIA_NETWORK` to that network (`docker network ls`, often `<project>_default`).
+`docker-compose.yml` in this repo is that service for when Sonarr and Radarr live in another Compose project. Set `MEDIA_NETWORK` to their network (`docker network ls`, often `<project>_default`). Uncomment `build: .` in that file only if you want to build from this checkout instead of pulling the image.
 
 ```bash
 export MEDIA_NETWORK=your_network_name
-docker compose up --build -d
+docker compose pull arr-mcp
+docker compose up -d
 ```
 
 Point the existing Cloudflare Tunnel at the container. Leave the path alone so `https://mcp.example.com` arrives as `/`.
@@ -69,6 +72,33 @@ ingress:
 ```
 
 Clients use `https://mcp.example.com` and `Authorization: Bearer <MCP_AUTH_TOKEN>`.
+
+## Container image
+
+Pushes to `main` publish `ghcr.io/dmorand17/arr-mcp:latest` and `ghcr.io/dmorand17/arr-mcp:sha-<short>`. A git tag `v1.2.3` also publishes `1.2.3` and `1.2`. Images are `linux/amd64` and `linux/arm64`.
+
+The repository is private, so the package is private until you change it. Log in once with a personal access token or fine-grained token that has `read:packages`:
+
+```bash
+docker login ghcr.io -u YOUR_GITHUB_USERNAME
+```
+
+Use the token as the password. To skip that login on other machines, open the package settings for `dmorand17/arr-mcp` and change the visibility to public.
+
+Pull, or move an already running service onto a newer publish:
+
+```bash
+docker pull ghcr.io/dmorand17/arr-mcp:latest
+docker compose pull arr-mcp && docker compose up -d arr-mcp
+```
+
+Pin Compose to a version when you do not want `latest` to move:
+
+```yaml
+image: ghcr.io/dmorand17/arr-mcp:1.2.3
+```
+
+`1.2` tracks the latest patch of that minor line. `sha-<short>` is the commit that built the image.
 
 ## Tools
 
@@ -293,7 +323,7 @@ uv run ruff format --check
 uv run pytest
 ```
 
-CI on `main` and on pull requests runs those checks on Python 3.14 and builds the Docker image without pushing it. Dependabot opens weekly update PRs for Python (`uv`), GitHub Actions, and the Docker base image. Minor and patch updates are grouped.
+CI on `main` and on pull requests runs those checks on Python 3.14 and builds the Docker image without pushing it. Pushes to `main`, and tags named `v*`, publish the image to GHCR. Dependabot opens weekly update PRs for Python (`uv`), GitHub Actions, and the Docker base image. Minor and patch updates are grouped.
 
 The suite mocks Sonarr and Radarr with respx, checks that HTTP mode is bearer-only, and starts the server on stdio and on streamable HTTP. The HTTP checks cover the root path, a custom `MCP_HTTP_PATH`, a 401 when the bearer token is missing, and a refusal to start when `MCP_AUTH_TOKEN` is unset.
 

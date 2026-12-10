@@ -9,8 +9,8 @@
 
 services:
   arr-mcp:
-    build: .
-    image: arr-mcp:local
+    image: ghcr.io/dmorand17/arr-mcp:latest
+    # build: .
     container_name: arr-mcp
     restart: unless-stopped
     environment:
