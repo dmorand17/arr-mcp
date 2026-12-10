@@ -3,7 +3,7 @@ import json
 import pytest
 from fastmcp.exceptions import ToolError
 
-from servarr_mcp.formatting import (
+from arr_mcp.formatting import (
     choose_profile,
     choose_root,
     queue_card,

@@ -1,7 +1,7 @@
 import logging
 
-from servarr_mcp.auth import EnvBearerAuth, allow_github_login, allow_google_email, build_auth
-from servarr_mcp.logging import SecretRedactionFilter
+from arr_mcp.auth import EnvBearerAuth, allow_github_login, allow_google_email, build_auth
+from arr_mcp.logging import SecretRedactionFilter
 from tests.helpers import TOKEN, make_settings
 
 

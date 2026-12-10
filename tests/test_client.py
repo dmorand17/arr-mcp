@@ -3,7 +3,7 @@ import pytest
 import respx
 from fastmcp.exceptions import ToolError
 
-from servarr_mcp.client import ArrClient
+from arr_mcp.client import ArrClient
 
 
 @pytest.fixture

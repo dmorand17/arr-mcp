@@ -6,11 +6,11 @@ import argparse
 import logging
 import sys
 
-from servarr_mcp.config import ConfigError, Settings, load_settings
-from servarr_mcp.logging import configure_logging
-from servarr_mcp.server import build_server
+from arr_mcp.config import ConfigError, Settings, load_settings
+from arr_mcp.logging import configure_logging
+from arr_mcp.server import build_server
 
-logger = logging.getLogger("servarr_mcp")
+logger = logging.getLogger("arr_mcp")
 
 
 def log_startup(settings: Settings) -> None:
@@ -19,17 +19,17 @@ def log_startup(settings: Settings) -> None:
         apps.append(f"sonarr={settings.sonarr.url}")
     if settings.radarr is not None:
         apps.append(f"radarr={settings.radarr.url}")
-    logger.info("servarr-mcp transport=%s %s", settings.transport, " ".join(apps))
+    logger.info("arr-mcp transport=%s %s", settings.transport, " ".join(apps))
     if settings.transport != "http":
         return
-    logger.info("servarr-mcp http listening on %s auth=bearer", settings.listen_url())
+    logger.info("arr-mcp http listening on %s auth=bearer", settings.listen_url())
     if settings.auth_token is not None and len(settings.auth_token) < 16:
         logger.warning("MCP_AUTH_TOKEN is shorter than 16 characters. Use a long random token.")
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        prog="servarr-mcp",
+        prog="arr-mcp",
         description="MCP server for a personal Sonarr and Radarr library",
     )
     parser.add_argument("--transport", choices=("stdio", "http"), default=None)
@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> None:
         configure_logging(settings.secret_values())
         server = build_server(settings)
     except ConfigError as exc:
-        print(f"servarr-mcp: {exc}", file=sys.stderr)
+        print(f"arr-mcp: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
 
     log_startup(settings)

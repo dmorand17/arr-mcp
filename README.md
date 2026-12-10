@@ -1,4 +1,4 @@
-# Servarr MCP
+# arr-mcp
 
 A small MCP server for a personal Sonarr and Radarr v3 library. It speaks stdio, so Claude Desktop can launch it, and streamable HTTP, so a remote agent can reach it through the existing Cloudflare Tunnel at [https://mcp.dougie-mo.cc](https://mcp.dougie-mo.cc).
 
@@ -72,14 +72,14 @@ export SONARR_URL=http://127.0.0.1:8989
 export SONARR_API_KEY=your-sonarr-api-key
 export RADARR_URL=http://127.0.0.1:7878
 export RADARR_API_KEY=your-radarr-api-key
-uv run servarr-mcp
+uv run arr-mcp
 ```
 
 Streamable HTTP on all interfaces, endpoint at the root path:
 
 ```bash
 export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
-uv run servarr-mcp --transport http --host 0.0.0.0 --port 8000
+uv run arr-mcp --transport http --host 0.0.0.0 --port 8000
 ```
 
 The same HTTP settings via the environment:
@@ -90,7 +90,7 @@ export MCP_HOST=0.0.0.0
 export MCP_PORT=8000
 export MCP_HTTP_PATH=/
 export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
-uv run servarr-mcp
+uv run arr-mcp
 ```
 
 From the machine running the process the endpoint is `http://127.0.0.1:8000/`. A request without the bearer token gets HTTP 401. The public URL, once the tunnel is pointed at this port, is `https://mcp.dougie-mo.cc`.
@@ -104,13 +104,13 @@ Use localhost URLs when Claude Desktop and the *arr apps are on the same machine
 ```json
 {
   "mcpServers": {
-    "servarr": {
+    "arr-mcp": {
       "command": "uv",
       "args": [
         "run",
         "--directory",
-        "/ABSOLUTE/PATH/TO/servarr-mcp",
-        "servarr-mcp"
+        "/ABSOLUTE/PATH/TO/arr-mcp",
+        "arr-mcp"
       ],
       "env": {
         "SONARR_URL": "http://127.0.0.1:8989",
@@ -130,7 +130,7 @@ A remote client that speaks streamable HTTP uses the public URL and the bearer h
 ```json
 {
   "mcpServers": {
-    "servarr": {
+    "arr-mcp": {
       "url": "https://mcp.dougie-mo.cc",
       "headers": {
         "Authorization": "Bearer your-mcp-auth-token"
@@ -180,7 +180,7 @@ export MEDIA_NETWORK=your_network_name
 docker compose up --build -d
 ```
 
-The published host port is left commented out. Containers on the same network use `http://servarr-mcp:8000`. Uncomment `127.0.0.1:8000:8000` only when cloudflared runs on the host and needs a localhost port. That publish is bound to the host loopback; the server inside the container still listens on `0.0.0.0`.
+The published host port is left commented out. Containers on the same network use `http://arr-mcp:8000`. Uncomment `127.0.0.1:8000:8000` only when cloudflared runs on the host and needs a localhost port. That publish is bound to the host loopback; the server inside the container still listens on `0.0.0.0`.
 
 ## Cloudflare Tunnel
 
@@ -189,12 +189,12 @@ Add this ingress rule to the existing tunnel. It forwards the hostname to the co
 ```yaml
 ingress:
   - hostname: mcp.dougie-mo.cc
-    service: http://servarr-mcp:8000
+    service: http://arr-mcp:8000
   # keep your other hostnames above the catch-all
   - service: http_status:404
 ```
 
-cloudflared has to be on the same Docker network as `servarr-mcp` for that service name to resolve. If cloudflared is a host service instead, publish `127.0.0.1:8000:8000` and use:
+cloudflared has to be on the same Docker network as `arr-mcp` for that service name to resolve. If cloudflared is a host service instead, publish `127.0.0.1:8000:8000` and use:
 
 ```yaml
 ingress:
@@ -225,7 +225,7 @@ CF-Access-Client-Secret: your-access-client-secret
 ```json
 {
   "mcpServers": {
-    "servarr": {
+    "arr-mcp": {
       "url": "https://mcp.dougie-mo.cc",
       "headers": {
         "Authorization": "Bearer your-mcp-auth-token",
@@ -241,13 +241,13 @@ A browser login policy is a poor fit for an agent. Use the service token for tho
 
 ## Roadmap
 
-v1 is static bearer-token auth only. `build_auth()` in `servarr_mcp.auth` is the only place that selects the provider, and today it returns `EnvBearerAuth`. OAuth is not wired up.
+v1 is static bearer-token auth only. `build_auth()` in `arr_mcp.auth` is the only place that selects the provider, and today it returns `EnvBearerAuth`. OAuth is not wired up.
 
 1. **GitHub OAuth.** Sign-in through FastMCP's `GitHubProvider` (`fastmcp.server.auth.providers.github`), restricted to an allowlist of GitHub usernames. `allow_github_login` already checks the `login` claim and rejects an empty allowlist. Keep `EnvBearerAuth` and `MCP_AUTH_TOKEN` as a fallback for clients that cannot run an OAuth flow.
 
 2. **Google OAuth.** Sign-in through FastMCP's `GoogleProvider` (`fastmcp.server.auth.providers.google`), restricted to an allowlist of Google email addresses. `allow_google_email` checks the `email` claim. The same static token remains the fallback for non-OAuth clients.
 
-OAuth is what [claude.ai](https://claude.ai) web custom connectors need: they discover the server, register a client, and complete a browser login. FastMCP stores that registration and the issued tokens in `client_storage` (a disk store when you do not pass one). The container filesystem is ephemeral, so that store needs a persistent volume, for example `/var/lib/servarr-mcp/oauth`, or the connector has to register again after every restart. The public base URL for both providers is `https://mcp.dougie-mo.cc`.
+OAuth is what [claude.ai](https://claude.ai) web custom connectors need: they discover the server, register a client, and complete a browser login. FastMCP stores that registration and the issued tokens in `client_storage` (a disk store when you do not pass one). The container filesystem is ephemeral, so that store needs a persistent volume, for example `/var/lib/arr-mcp/oauth`, or the connector has to register again after every restart. The public base URL for both providers is `https://mcp.dougie-mo.cc`.
 
 ## Tests
 

@@ -6,8 +6,8 @@ from typing import Any
 
 from fastmcp.exceptions import ToolError
 
-from servarr_mcp.client import ArrClient
-from servarr_mcp.formatting import (
+from arr_mcp.client import ArrClient
+from arr_mcp.formatting import (
     as_dicts,
     page_records,
     profile_card,

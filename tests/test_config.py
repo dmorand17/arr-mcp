@@ -1,4 +1,4 @@
-from servarr_mcp.config import ConfigError, load_settings, normalize_base_url, normalize_http_path
+from arr_mcp.config import ConfigError, load_settings, normalize_base_url, normalize_http_path
 from tests.helpers import SONARR_KEY, TOKEN
 
 

@@ -74,7 +74,7 @@ async def test_stdio_lists_tools(tmp_path: Path):
     log_path = tmp_path / "stdio.log"
     transport = StdioTransport(
         command=sys.executable,
-        args=["-m", "servarr_mcp"],
+        args=["-m", "arr_mcp"],
         env=_env(MCP_AUTH_TOKEN=TOKEN, MCP_TRANSPORT="stdio"),
         cwd=str(ROOT),
         keep_alive=False,
@@ -96,7 +96,7 @@ async def test_http_root_lists_tools_and_rejects_missing_bearer(tmp_path: Path):
         [
             sys.executable,
             "-m",
-            "servarr_mcp",
+            "arr_mcp",
             "--transport",
             "http",
             "--host",
@@ -145,7 +145,7 @@ async def test_http_path_can_be_overridden(tmp_path: Path):
     log_path = tmp_path / "custom.log"
     handle = log_path.open("w")
     proc = subprocess.Popen(
-        [sys.executable, "-m", "servarr_mcp", "--host", "0.0.0.0", "--port", str(port)],
+        [sys.executable, "-m", "arr_mcp", "--host", "0.0.0.0", "--port", str(port)],
         env=_env(MCP_AUTH_TOKEN=TOKEN, MCP_TRANSPORT="http", MCP_HTTP_PATH="/custom"),
         cwd=ROOT,
         stdout=handle,
@@ -171,7 +171,7 @@ def test_http_refuses_to_start_without_a_token(tmp_path: Path):
     log_path = tmp_path / "refuse.log"
     with log_path.open("w") as handle:
         completed = subprocess.run(
-            [sys.executable, "-m", "servarr_mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "8765"],
+            [sys.executable, "-m", "arr_mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "8765"],
             env=_env(),
             cwd=ROOT,
             stdout=handle,

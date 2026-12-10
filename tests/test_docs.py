@@ -25,7 +25,7 @@ async def test_readme_documents_every_tool_and_the_public_url():
     assert "0.0.0.0" in readme
     assert "X-Api-Key" in readme
     assert "hostname: mcp.dougie-mo.cc" in readme
-    assert "service: http://servarr-mcp:8000" in readme
+    assert "service: http://arr-mcp:8000" in readme
     assert "GitHubProvider" in readme
     assert "GoogleProvider" in readme
     assert "claude.ai" in readme

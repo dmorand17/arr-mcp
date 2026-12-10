@@ -7,8 +7,8 @@ from typing import Any
 
 from fastmcp import Client
 
-from servarr_mcp.config import AppConfig, Settings
-from servarr_mcp.server import build_server
+from arr_mcp.config import AppConfig, Settings
+from arr_mcp.server import build_server
 
 SONARR_URL = "http://sonarr.test"
 RADARR_URL = "http://radarr.test"

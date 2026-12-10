@@ -21,9 +21,9 @@ from __future__ import annotations
 
 from fastmcp.server.auth import AuthProvider
 
-from servarr_mcp.auth.allowlist import allow_github_login, allow_google_email
-from servarr_mcp.auth.bearer import EnvBearerAuth
-from servarr_mcp.config import ConfigError, Settings
+from arr_mcp.auth.allowlist import allow_github_login, allow_google_email
+from arr_mcp.auth.bearer import EnvBearerAuth
+from arr_mcp.config import ConfigError, Settings
 
 __all__ = [
     "EnvBearerAuth",

@@ -7,9 +7,9 @@ from typing import Any
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from servarr_mcp.api import READ, WRITE, download_queue, quality_profiles, root_folders, system_status
-from servarr_mcp.client import ArrClient
-from servarr_mcp.formatting import (
+from arr_mcp.api import READ, WRITE, download_queue, quality_profiles, root_folders, system_status
+from arr_mcp.client import ArrClient
+from arr_mcp.formatting import (
     as_dicts,
     calendar_episode,
     calendar_range,

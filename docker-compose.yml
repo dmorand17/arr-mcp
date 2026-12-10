@@ -1,17 +1,17 @@
 # Run beside existing Sonarr and Radarr containers.
 # Attach this service to the Docker network those containers already share
 # (often <compose-project>_default). Cloudflared on that network reaches
-# http://servarr-mcp:8000. The process binds 0.0.0.0 inside the container.
+# http://arr-mcp:8000. The process binds 0.0.0.0 inside the container.
 #
 # v1 auth is the static bearer token, so there is no OAuth state to persist.
 # GitHub or Google sign-in (see the README roadmap) will need a volume for
 # FastMCP's client and token store.
 
 services:
-  servarr-mcp:
+  arr-mcp:
     build: .
-    image: servarr-mcp:local
-    container_name: servarr-mcp
+    image: arr-mcp:local
+    container_name: arr-mcp
     restart: unless-stopped
     environment:
       MCP_TRANSPORT: http

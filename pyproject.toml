@@ -1,5 +1,5 @@
 [project]
-name = "servarr-mcp"
+name = "arr-mcp"
 version = "0.1.0"
 description = "MCP server for a personal Sonarr and Radarr library"
 readme = "README.md"
@@ -17,7 +17,7 @@ dev = [
 ]
 
 [project.scripts]
-servarr-mcp = "servarr_mcp.cli:main"
+arr-mcp = "arr_mcp.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]

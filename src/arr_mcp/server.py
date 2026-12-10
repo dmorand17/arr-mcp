@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from fastmcp import FastMCP
 
-from servarr_mcp.auth import build_auth
-from servarr_mcp.client import ArrClient
-from servarr_mcp.config import ConfigError, Settings
-from servarr_mcp.radarr import register_radarr
-from servarr_mcp.sonarr import register_sonarr
+from arr_mcp.auth import build_auth
+from arr_mcp.client import ArrClient
+from arr_mcp.config import ConfigError, Settings
+from arr_mcp.radarr import register_radarr
+from arr_mcp.sonarr import register_sonarr
 
 INSTRUCTIONS = (
     "Tools for the owner's Sonarr and Radarr servers. "
@@ -28,7 +28,7 @@ def build_server(settings: Settings) -> FastMCP:
             "and/or RADARR_URL and RADARR_API_KEY."
         )
     mcp = FastMCP(
-        name="Servarr",
+        name="arr-mcp",
         instructions=INSTRUCTIONS,
         auth=build_auth(settings),
         mask_error_details=True,
