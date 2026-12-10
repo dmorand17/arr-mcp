@@ -52,14 +52,6 @@ Clients use `https://mcp.example.com` and `Authorization: Bearer <MCP_AUTH_TOKEN
 
 Pushes to `main` publish `ghcr.io/dmorand17/arr-mcp:latest` and `ghcr.io/dmorand17/arr-mcp:sha-<short>`. A git tag `v1.2.3` also publishes `1.2.3` and `1.2`. Images are `linux/amd64` and `linux/arm64`.
 
-The repository is private, so the package is private until you change it. Log in once with a personal access token or fine-grained token that has `read:packages`:
-
-```bash
-docker login ghcr.io -u YOUR_GITHUB_USERNAME
-```
-
-Use the token as the password. To skip that login on other machines, open the package settings for `dmorand17/arr-mcp` and change the visibility to public.
-
 Pull, or move an already running service onto a newer publish:
 
 ```bash
@@ -302,6 +294,13 @@ An enabled provider with an empty allowlist refuses to start. A person who is no
 OAuth is what [claude.ai](https://claude.ai) web custom connectors need: they discover the server, register a client, and complete a browser login. FastMCP keeps that registration in an encrypted `FileTreeStore` on a persistent volume, `/var/lib/arr-mcp/oauth`. The public base URL for both providers is `https://mcp.example.com`, and the callback is `https://mcp.example.com/auth/callback`.
 
 Protected-resource metadata lists one authorization server. Each provider owns one `/authorize`, one `/token`, and one `/auth/callback`. Offering GitHub and Google means two processes and two hostnames, not a second button on this server.
+
+## Limitations
+
+- Sonarr and Radarr only. Lidarr, Readarr, Prowlarr, and download clients are not supported.
+- No delete, settings, or indexer tools.
+- One OAuth provider per process. Offering GitHub and Google means two deployments.
+- Requires Python 3.14 or newer when run outside the container.
 
 ## Roadmap
 
