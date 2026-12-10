@@ -10,7 +10,7 @@ import typer
 
 from arr_mcp import __version__
 from arr_mcp.config import ConfigError, Settings, load_settings
-from arr_mcp.logging import configure_logging
+from arr_mcp.logging import configure_logging, uvicorn_log_config
 from arr_mcp.server import build_server
 
 logger = logging.getLogger("arr_mcp")
@@ -114,7 +114,10 @@ def cli(
             show_banner=False,
             stateless_http=True,
             json_response=True,
-            log_level="info",
+            uvicorn_config={
+                "log_config": uvicorn_log_config(settings.secret_values()),
+                "access_log": True,
+            },
         )
         return
     server.run(transport="stdio", show_banner=False)

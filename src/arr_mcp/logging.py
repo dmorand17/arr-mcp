@@ -32,19 +32,70 @@ class SecretRedactionFilter(logging.Filter):
         return f"SecretRedactionFilter(count={len(self._secrets)})"
 
 
-def configure_logging(secrets: list[str]) -> None:
-    """Send info logs to stderr and keep HTTP client logs from dumping headers."""
+_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
+
+
+def _stderr_handler(secrets: list[str]) -> logging.Handler:
     handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    handler.setFormatter(logging.Formatter(_FORMAT))
     handler.addFilter(SecretRedactionFilter(secrets))
+    return handler
+
+
+def configure_logging(secrets: list[str]) -> None:
+    """Send info logs to stderr and keep HTTP client logs from dumping headers.
+
+    The arr_mcp logger owns its handler. Uvicorn's dictConfig replaces the
+    root handlers when the HTTP server starts, and this handler still emits
+    the startup lines.
+    """
+    handler = _stderr_handler(secrets)
 
     root = logging.getLogger()
     root.handlers.clear()
     root.addHandler(handler)
     root.setLevel(logging.INFO)
 
+    arr = logging.getLogger("arr_mcp")
+    arr.handlers.clear()
+    arr.addHandler(_stderr_handler(secrets))
+    arr.setLevel(logging.INFO)
+    arr.propagate = False
+
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
-    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
-        logging.getLogger(name).setLevel(logging.INFO)
-        logging.getLogger(name).addFilter(SecretRedactionFilter(secrets))
+
+
+def uvicorn_log_config(secrets: list[str]) -> dict[str, object]:
+    """Uvicorn log config that keeps access logs on stderr.
+
+    Passing this as ``log_config`` stops Uvicorn from installing its own
+    config, which would otherwise drop process logs or send access lines
+    through a formatter that only accepts Uvicorn's five-argument records.
+    ``disable_existing_loggers`` stays false so the arr_mcp handler survives.
+    """
+    return {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "filters": {
+            "redact": {
+                "()": "arr_mcp.logging.SecretRedactionFilter",
+                "secrets": secrets,
+            }
+        },
+        "formatters": {"plain": {"format": _FORMAT}},
+        "handlers": {
+            "stderr": {
+                "class": "logging.StreamHandler",
+                "stream": "ext://sys.stderr",
+                "formatter": "plain",
+                "filters": ["redact"],
+            }
+        },
+        "loggers": {
+            "uvicorn": {"handlers": ["stderr"], "level": "INFO", "propagate": False},
+            "uvicorn.error": {"handlers": ["stderr"], "level": "INFO", "propagate": False},
+            "uvicorn.access": {"handlers": ["stderr"], "level": "INFO", "propagate": False},
+            "arr_mcp": {"handlers": ["stderr"], "level": "INFO", "propagate": False},
+        },
+    }

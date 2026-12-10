@@ -67,14 +67,21 @@ def install_token_gate(
     allow: Allow,
     allowed: set[str],
     provider_name: str,
+    required_scopes: list[str],
 ) -> _TokenLoader:
-    """Accept the static bearer, then an allowlisted OAuth identity."""
+    """Accept the static bearer, then an allowlisted OAuth identity.
+
+    RequireAuthMiddleware rejects a token that lacks the provider's scopes
+    with 403 insufficient_scope. The owner token is not an OAuth grant, so it
+    carries those scopes explicitly and still identifies the caller as owner.
+    """
     original = provider.load_access_token
+    owner_scopes = list(required_scopes)
 
     async def load_access_token(token: str) -> AccessToken | None:
         static = await bearer.verify_token(token)
         if static is not None:
-            return static
+            return static.model_copy(update={"scopes": owner_scopes})
         access = await original(token)
         if access is None:
             return None
@@ -130,6 +137,7 @@ def build_oauth(settings: Settings) -> GitHubProvider | GoogleProvider:
             allow_github_login,
             set(settings.github_allowlist),
             "github",
+            required_scopes=list(provider.required_scopes or []),
         )
         return provider
     if not settings.google_client_id or not settings.google_client_secret:
@@ -148,5 +156,6 @@ def build_oauth(settings: Settings) -> GitHubProvider | GoogleProvider:
         allow_google_email,
         set(settings.google_allowlist),
         "google",
+        required_scopes=list(google.required_scopes or []),
     )
     return google

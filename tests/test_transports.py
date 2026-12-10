@@ -124,6 +124,8 @@ async def test_http_root_lists_tools_and_rejects_missing_bearer(tmp_path: Path):
                 return False
 
         text = _wait_until(_ready, proc, log_path)
+        assert "arr-mcp transport=http" in text
+        assert f"arr-mcp http listening on http://0.0.0.0:{port}/" in text
         assert f"http://0.0.0.0:{port}/mcp" not in text
         _secrets_absent(text)
         async with httpx.AsyncClient(timeout=5) as http:
@@ -145,6 +147,10 @@ async def test_http_root_lists_tools_and_rejects_missing_bearer(tmp_path: Path):
             names = {tool.name for tool in await client.list_tools()}
         assert "sonarr_queue" in names
         assert "radarr_calendar" in names
+        handle.flush()
+        access = log_path.read_text(errors="replace")
+        assert "POST /" in access
+        _secrets_absent(access)
     finally:
         handle.close()
         _stop(proc)
