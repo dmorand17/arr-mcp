@@ -1,3 +1,4 @@
+from arr_mcp.auth import EnvBearerAuth, build_auth
 from arr_mcp.config import ConfigError, load_settings, normalize_base_url, normalize_http_path
 from tests.helpers import SONARR_KEY, TOKEN
 
@@ -175,6 +176,34 @@ def test_oauth_settings_parse_one_provider(monkeypatch):
     assert settings.google_allowlist == frozenset()
     assert "super-secret-client" not in repr(settings)
     assert settings.secret_values().count("super-secret-client") == 1
+
+
+def test_empty_oauth_provider_leaves_oauth_off(monkeypatch):
+    _base(monkeypatch)
+    monkeypatch.setenv("MCP_TRANSPORT", "http")
+    monkeypatch.setenv("MCP_AUTH_TOKEN", TOKEN)
+    monkeypatch.setenv("SONARR_URL", "http://sonarr.test")
+    monkeypatch.setenv("SONARR_API_KEY", SONARR_KEY)
+    for name in (
+        "MCP_OAUTH_PROVIDER",
+        "MCP_PUBLIC_URL",
+        "MCP_JWT_SIGNING_KEY",
+        "MCP_GITHUB_CLIENT_ID",
+        "MCP_GITHUB_CLIENT_SECRET",
+        "MCP_GITHUB_ALLOWLIST",
+        "MCP_GOOGLE_CLIENT_ID",
+        "MCP_GOOGLE_CLIENT_SECRET",
+        "MCP_GOOGLE_ALLOWLIST",
+    ):
+        monkeypatch.setenv(name, "  ")
+    settings = load_settings()
+    assert settings.oauth_provider is None
+    assert settings.public_url is None
+    assert settings.jwt_signing_key is None
+    assert isinstance(build_auth(settings), EnvBearerAuth)
+
+    monkeypatch.setenv("MCP_OAUTH_PROVIDER", "")
+    assert load_settings().oauth_provider is None
 
 
 def test_bad_http_path():
