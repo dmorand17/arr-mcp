@@ -179,7 +179,9 @@ async def test_add_movie_and_search():
     assert body["qualityProfileId"] == 4
     assert body["rootFolderPath"] == "/movies"
     assert body["addOptions"] == {"searchForMovie": True}
+    assert body["minimumAvailability"] == "released"
     assert added["added"] is True
+    assert added["minimumAvailability"] == "released"
     assert added["searchForMovie"] is True
     assert json.loads(command.calls[0].request.content) == {
         "name": "MoviesSearch",
@@ -207,3 +209,104 @@ async def test_existing_movie_is_not_posted_again():
         "year": 1999,
         "tmdbId": 603,
     }
+
+
+async def test_add_movie_by_imdb_id_with_availability():
+    with respx.mock() as router:
+        lookup = router.get(f"{API}/movie/lookup").mock(
+            return_value=httpx.Response(
+                200,
+                json=[{"title": "Heat", "year": 1995, "tmdbId": 949, "imdbId": "tt0113277"}],
+            )
+        )
+        router.get(f"{API}/qualityprofile").mock(return_value=httpx.Response(200, json=PROFILES))
+        router.get(f"{API}/rootfolder").mock(return_value=httpx.Response(200, json=FOLDERS))
+        posted = router.post(f"{API}/movie").mock(
+            return_value=httpx.Response(201, json={"id": 15, "title": "Heat", "year": 1995})
+        )
+        async with Client(_server()) as client:
+            added = await tool_data(
+                client,
+                "radarr_add_movie",
+                {
+                    "imdb_id": "TT0113277",
+                    "quality_profile_id": 1,
+                    "minimum_availability": "inCinemas",
+                    "monitored": False,
+                },
+            )
+    assert lookup.calls[0].request.url.params["term"] == "imdb:tt0113277"
+    body = json.loads(posted.calls[0].request.content)
+    assert body["tmdbId"] == 949
+    assert body["qualityProfileId"] == 1
+    assert body["minimumAvailability"] == "inCinemas"
+    assert body["monitored"] is False
+    assert body["addOptions"] == {"searchForMovie": False}
+    assert added["tmdbId"] == 949
+    assert added["qualityProfileDefaulted"] is False
+
+
+async def test_add_movie_rejects_bad_arguments_without_calling_radarr():
+    with respx.mock(assert_all_called=False) as router:
+        lookup = router.get(f"{API}/movie/lookup").mock(return_value=httpx.Response(200, json=[]))
+        async with Client(_server()) as client:
+            both = await client.call_tool(
+                "radarr_add_movie", {"tmdb_id": 949, "imdb_id": "tt0113277"}, raise_on_error=False
+            )
+            neither = await client.call_tool("radarr_add_movie", {}, raise_on_error=False)
+            bad_imdb = await client.call_tool(
+                "radarr_add_movie", {"imdb_id": "heat"}, raise_on_error=False
+            )
+            bad_availability = await client.call_tool(
+                "radarr_add_movie",
+                {"tmdb_id": 949, "minimum_availability": "tba"},
+                raise_on_error=False,
+            )
+    for result in (both, neither, bad_imdb, bad_availability):
+        assert result.is_error
+    assert "exactly one" in both.content[0].text
+    assert "minimum_availability" in bad_availability.content[0].text
+    assert lookup.called is False
+
+
+async def test_add_movie_reports_a_copy_added_after_the_lookup():
+    with respx.mock() as router:
+        router.get(f"{API}/movie/lookup").mock(
+            return_value=httpx.Response(200, json=[{"title": "Heat", "year": 1995, "tmdbId": 949}])
+        )
+        router.get(f"{API}/qualityprofile").mock(return_value=httpx.Response(200, json=PROFILES))
+        router.get(f"{API}/rootfolder").mock(return_value=httpx.Response(200, json=FOLDERS))
+        router.post(f"{API}/movie").mock(
+            return_value=httpx.Response(
+                400,
+                json=[
+                    {"propertyName": "TmdbId", "errorMessage": "This movie has already been added"}
+                ],
+            )
+        )
+        library = router.get(f"{API}/movie", params={"tmdbId": "949"}).mock(
+            return_value=httpx.Response(
+                200, json=[{"id": 21, "title": "Heat", "year": 1995, "tmdbId": 949}]
+            )
+        )
+        async with Client(_server()) as client:
+            added = await tool_data(client, "radarr_add_movie", {"tmdb_id": 949})
+    assert library.called
+    assert added == {
+        "added": False,
+        "alreadyInLibrary": True,
+        "id": 21,
+        "title": "Heat",
+        "year": 1995,
+        "tmdbId": 949,
+    }
+
+
+async def test_lookup_reads_a_bare_imdb_id_and_keeps_numeric_titles():
+    with respx.mock() as router:
+        lookup = router.get(f"{API}/movie/lookup").mock(return_value=httpx.Response(200, json=[]))
+        async with Client(_server()) as client:
+            await tool_data(client, "radarr_lookup_movie", {"term": " tt0113277 "})
+            await tool_data(client, "radarr_lookup_movie", {"term": "1917"})
+    terms = [call.request.url.params["term"] for call in lookup.calls]
+    assert terms == ["imdb:tt0113277", "1917"]
