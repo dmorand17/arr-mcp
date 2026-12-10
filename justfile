@@ -1,0 +1,59 @@
+# Common commands. Run `just` to list them.
+
+env_file := if path_exists(".env") == "true" { "--env-file .env" } else { "" }
+
+default:
+    @just --list
+
+# Install dependencies from the lockfile, including dev tools
+sync:
+    uv sync --locked --extra dev
+
+# Refresh uv.lock after changing dependencies
+lock:
+    uv lock
+
+# Run the server, loading .env when present (e.g. `just run --transport http`)
+run *args:
+    uv run {{env_file}} arr-mcp {{args}}
+
+# Run the tests; extra args pass through (e.g. `just test -k radarr`)
+test *args:
+    uv run pytest {{args}}
+
+# Lint and check formatting, no changes
+lint:
+    uv run ruff check
+    uv run ruff format --check
+
+# Apply lint autofixes and formatting
+fmt:
+    uv run ruff check --fix
+    uv run ruff format
+
+# Validate docker-compose.yml interpolation with placeholder secrets
+compose-config:
+    MCP_AUTH_TOKEN=ci SONARR_API_KEY=ci RADARR_API_KEY=ci docker compose config --quiet
+
+# Everything CI runs; run it before finishing
+check: lint test compose-config build
+
+# Build the Docker image locally as arr-mcp:dev
+build:
+    docker build --tag arr-mcp:dev .
+
+# Start the Compose service in the background (reads .env)
+up:
+    docker compose up -d
+
+# Stop the Compose service
+down:
+    docker compose down
+
+# Follow the container logs
+logs:
+    docker compose logs -f arr-mcp
+
+# Print a fresh random value for MCP_AUTH_TOKEN
+@token:
+    openssl rand -hex 32
