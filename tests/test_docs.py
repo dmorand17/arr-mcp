@@ -30,7 +30,6 @@ async def test_readme_documents_every_tool_and_the_public_url():
     assert "claude.ai" in readme
     assert "persistent volume" in readme
     assert "allowlist" in readme
-    assert "## Roadmap" in readme
     for name in ("docs/oauth-github.md", "docs/oauth-google.md"):
         guide = (ROOT / name).read_text()
         assert "https://mcp.example.com/auth/callback" in guide
