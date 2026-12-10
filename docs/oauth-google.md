@@ -24,22 +24,18 @@ The scopes this server requests are only:
 
 Do not add Gmail, Drive, or any other Google scope. The allowlist reads the `email` claim.
 
-## 1. Google Cloud project
+## 1. Google Auth Platform
 
-1. Open [Google Cloud Console](https://console.cloud.google.com/) and create a project, or pick an existing one.
-2. APIs & Services → OAuth consent screen.
-3. User type: **External**. Create the app. Name it `arr-mcp`.
-4. Support email and developer contact email are required by Google. Use addresses you control.
-5. Add the three scopes above. The consent screen shows them as openid, email, and profile. Leave every other scope off.
-6. Publishing status starts as **Testing**. Add every person who should sign in as a test user, including yourself. In Testing, only those users can complete consent, and Google refresh tokens expire after about 7 days, so those people sign in again when that happens. **In production** removes the test-user cap and the 7-day refresh expiry. Google may ask you to verify the app before accounts outside your test list can consent. This server's allowlist still applies in both modes.
+Consent setup is in [Google Auth Platform](https://console.cloud.google.com/auth/overview), in the Cloud project that should own the app.
+
+1. Google Auth Platform → Get started. App name `arr-mcp`. Set the user support email. Set Audience to **External**. Set the contact email, agree to the policy, and create. Do not choose Personal mode: only the creator's account can sign in, and you cannot switch out of it later.
+2. Data Access → Add or remove scopes. Add only `openid`, `https://www.googleapis.com/auth/userinfo.email`, and `https://www.googleapis.com/auth/userinfo.profile`.
+3. Audience. Publishing status starts as **Testing**. Add test users, including yourself and friends. In Testing, refresh tokens expire after about 7 days. Publish app moves the app to **In production**, which removes that limit. Google may require verification for accounts outside the test list. This server's allowlist still applies either way.
 
 ## 2. OAuth client
 
-1. APIs & Services → Credentials → Create credentials → OAuth client ID.
-2. Application type: **Web application**.
-3. Name: `arr-mcp`.
-4. Authorized redirect URI: `https://mcp.example.com/auth/callback`.
-5. Create the client and copy the client ID and client secret.
+1. Clients → Create client → Web application. Name it `arr-mcp`. Authorized redirect URI: `https://mcp.example.com/auth/callback`.
+2. Copy the client secret from the creation dialog right away. Google shows the full secret only once. If it is lost, add a new secret on the client.
 
 There is no second callback. A GitHub hostname would be a different deployment with its own client.
 
@@ -62,7 +58,7 @@ Compose mounts a volume at the storage path so a container restart does not drop
 
 ## 4. A friend in claude.ai
 
-1. Put their Google email on `MCP_GOOGLE_ALLOWLIST`. If the consent screen is still in Testing, also add that account as a Google test user.
+1. Put their Google email on `MCP_GOOGLE_ALLOWLIST`. While the app is in Testing, add that account under Audience → Test users.
 2. In claude.ai, open Settings → Connectors → Add custom connector.
 3. Name it `arr-mcp`. Remote URL: `https://mcp.example.com`.
 4. They finish Google consent in the browser. Google redirects to `https://mcp.example.com/auth/callback`.
