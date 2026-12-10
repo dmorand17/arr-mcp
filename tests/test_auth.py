@@ -129,6 +129,27 @@ async def test_static_token_is_accepted_before_the_oauth_exchange(tmp_path):
     assert await auth.verify_token("not-a-jwt") is None
 
 
+async def test_static_bearer_carries_provider_scopes(tmp_path):
+    """Static bearer must receive the provider's required_scopes so that
+    RequireAuthMiddleware does not reject it with 403 insufficient_scope."""
+    settings = _oauth_settings(
+        tmp_path,
+        oauth_provider="google",
+        google_client_id="client-id",
+        google_client_secret="client-secret-value",
+        google_allowlist=frozenset({"ada@example.com"}),
+    )
+    auth = build_auth(settings)
+    assert isinstance(auth, GoogleProvider)
+    accepted = await auth.load_access_token(TOKEN)
+    assert accepted is not None
+    required = set(auth.required_scopes or [])
+    assert required, "GoogleProvider should have required_scopes set"
+    assert required.issubset(set(accepted.scopes)), (
+        f"static bearer scopes {accepted.scopes!r} missing required {required!r}"
+    )
+
+
 async def test_allowlist_rejects_a_signed_in_user_the_token_still_works():
     fake = _FakeProvider(
         lambda token: (
