@@ -62,10 +62,10 @@ async def test_registered_tools_mark_writes_and_skip_radarr():
     by_name = {tool.name: tool for tool in tools}
     for name in ("sonarr_add_series", "sonarr_search"):
         assert by_name[name].description.startswith("WRITE:")
-        assert by_name[name].annotations.readOnlyHint is False
-        assert by_name[name].annotations.destructiveHint is False
+        assert by_name[name].annotations.read_only_hint is False
+        assert by_name[name].annotations.destructive_hint is False
     assert by_name["sonarr_status"].description.startswith("Read-only")
-    assert by_name["sonarr_status"].annotations.readOnlyHint is True
+    assert by_name["sonarr_status"].annotations.read_only_hint is True
 
 
 async def test_library_lookup_queue_missing_calendar_and_status():

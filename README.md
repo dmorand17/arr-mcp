@@ -17,7 +17,7 @@
   <a href="https://github.com/dmorand17/arr-mcp/actions/workflows/publish.yml"><img alt="Publish" src="https://github.com/dmorand17/arr-mcp/actions/workflows/publish.yml/badge.svg"></a>
   <a href="https://github.com/dmorand17/arr-mcp/pkgs/container/arr-mcp"><img alt="GHCR" src="https://img.shields.io/badge/ghcr.io-dmorand17%2Farr--mcp-2496ED?style=flat-square&logo=docker&logoColor=white"></a>
   <a href="https://www.python.org/downloads/"><img alt="Python 3.14+" src="https://img.shields.io/badge/Python-3.14%2B-3776AB?style=flat-square&logo=python&logoColor=white"></a>
-  <a href="https://github.com/PrefectHQ/fastmcp"><img alt="FastMCP 2.x" src="https://img.shields.io/badge/FastMCP-2.x-5B4DFF?style=flat-square"></a>
+  <a href="https://github.com/PrefectHQ/fastmcp"><img alt="FastMCP 4.x" src="https://img.shields.io/badge/FastMCP-4.x-5B4DFF?style=flat-square"></a>
   <a href="https://modelcontextprotocol.io"><img alt="MCP stdio and streamable HTTP" src="https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-111827?style=flat-square"></a>
 </p>
 

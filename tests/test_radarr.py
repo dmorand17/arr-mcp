@@ -25,7 +25,7 @@ async def test_only_radarr_tools_are_registered():
         tools = {tool.name: tool for tool in await client.list_tools()}
     assert tools["radarr_add_movie"].description.startswith("WRITE:")
     assert tools["radarr_search"].description.startswith("WRITE:")
-    assert tools["radarr_status"].annotations.readOnlyHint is True
+    assert tools["radarr_status"].annotations.read_only_hint is True
 
 
 async def test_library_lookup_queue_missing_calendar_and_status():

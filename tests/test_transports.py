@@ -129,10 +129,17 @@ async def test_http_root_lists_tools_and_rejects_missing_bearer(tmp_path: Path):
         async with httpx.AsyncClient(timeout=5) as http:
             base = f"http://127.0.0.1:{port}/"
             missing = await http.post(base, content=b"{}")
-            wrong = await http.get(base, headers={"Authorization": "Bearer " + ("nope" * 8)})
+            wrong = await http.post(
+                base,
+                headers={"Authorization": "Bearer " + ("nope" * 8)},
+                content=b"{}",
+            )
+            # JSON streamable HTTP is POST. GET is not an MCP call.
+            get_root = await http.get(base)
             other = await http.post(f"http://127.0.0.1:{port}/mcp", content=b"{}")
         assert missing.status_code == 401
         assert wrong.status_code == 401
+        assert get_root.status_code in {401, 405}
         assert other.status_code == 404
         async with Client(base, auth=TOKEN, init_timeout=20) as client:
             names = {tool.name for tool in await client.list_tools()}
