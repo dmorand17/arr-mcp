@@ -107,7 +107,12 @@ async def test_library_lookup_queue_missing_calendar_and_status():
                             "protocol": "usenet",
                             "indexer": "DO-NOT-LEAK-INDEXER",
                             "series": {"id": 1, "title": "Breaking Bad"},
-                            "episode": {"id": 9, "seasonNumber": 1, "episodeNumber": 1, "title": "Pilot"},
+                            "episode": {
+                                "id": 9,
+                                "seasonNumber": 1,
+                                "episodeNumber": 1,
+                                "title": "Pilot",
+                            },
                             "quality": {"quality": {"name": "HDTV-720p"}},
                         }
                     ],
@@ -178,7 +183,9 @@ async def test_library_lookup_queue_missing_calendar_and_status():
             folders = await tool_data(client, "sonarr_list_root_folders")
             queue = await tool_data(client, "sonarr_queue")
             missing = await tool_data(client, "sonarr_missing")
-            calendar = await tool_data(client, "sonarr_calendar", {"start": "2009-03-01", "end": "2009-03-31"})
+            calendar = await tool_data(
+                client, "sonarr_calendar", {"start": "2009-03-01", "end": "2009-03-31"}
+            )
             status = await tool_data(client, "sonarr_status")
         calls = list(router.calls)
 
@@ -210,7 +217,15 @@ async def test_add_series_defaults_profile_and_does_not_search():
         router.get(f"{API}/qualityprofile").mock(return_value=httpx.Response(200, json=PROFILES))
         router.get(f"{API}/rootfolder").mock(return_value=httpx.Response(200, json=FOLDERS))
         posted = router.post(f"{API}/series").mock(
-            return_value=httpx.Response(201, json={"id": 12, "title": "Breaking Bad", "year": 2008, "path": "/tank/tv/Breaking Bad"})
+            return_value=httpx.Response(
+                201,
+                json={
+                    "id": 12,
+                    "title": "Breaking Bad",
+                    "year": 2008,
+                    "path": "/tank/tv/Breaking Bad",
+                },
+            )
         )
         async with Client(_server()) as client:
             added = await tool_data(client, "sonarr_add_series", {"tvdb_id": 81189})
@@ -227,7 +242,9 @@ async def test_add_series_defaults_profile_and_does_not_search():
 async def test_add_is_a_noop_when_the_series_is_already_in_the_library():
     with respx.mock(assert_all_called=False) as router:
         router.get(f"{API}/series/lookup").mock(
-            return_value=httpx.Response(200, json=[{"id": 5, "title": "Breaking Bad", "tvdbId": 81189}])
+            return_value=httpx.Response(
+                200, json=[{"id": 5, "title": "Breaking Bad", "tvdbId": 81189}]
+            )
         )
         posted = router.post(f"{API}/series").mock(return_value=httpx.Response(500))
         async with Client(_server()) as client:
@@ -240,7 +257,9 @@ async def test_add_is_a_noop_when_the_series_is_already_in_the_library():
 async def test_search_commands_and_api_errors_hide_the_key():
     with respx.mock() as router:
         episode = router.post(f"{API}/command").mock(
-            return_value=httpx.Response(201, json={"id": 3, "name": "EpisodeSearch", "status": "queued"})
+            return_value=httpx.Response(
+                201, json={"id": 3, "name": "EpisodeSearch", "status": "queued"}
+            )
         )
         async with Client(_server()) as client:
             queued = await tool_data(client, "sonarr_search", {"episode_id": 9})
@@ -253,7 +272,9 @@ async def test_search_commands_and_api_errors_hide_the_key():
 
     with respx.mock() as router:
         router.post(f"{API}/command").mock(
-            return_value=httpx.Response(201, json={"id": 4, "name": "SeriesSearch", "status": "queued"})
+            return_value=httpx.Response(
+                201, json={"id": 4, "name": "SeriesSearch", "status": "queued"}
+            )
         )
         async with Client(_server()) as client:
             queued = await tool_data(client, "sonarr_search", {"series_id": 1})

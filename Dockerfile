@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm
+FROM python:3.14-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /bin/
 
@@ -8,6 +8,7 @@ WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_NO_DEV=1 \
+    UV_PYTHON=/usr/local/bin/python \
     PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     MCP_TRANSPORT=http \

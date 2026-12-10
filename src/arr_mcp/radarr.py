@@ -25,6 +25,7 @@ from arr_mcp.formatting import (
     profile_card,
 )
 
+
 def register_radarr(mcp: FastMCP, client: ArrClient) -> None:
     @mcp.tool(annotations=READ)
     async def radarr_status() -> dict[str, Any]:
@@ -32,7 +33,9 @@ def register_radarr(mcp: FastMCP, client: ArrClient) -> None:
         return await system_status(client)
 
     @mcp.tool(annotations=READ)
-    async def radarr_list_movies(query: str | None = None, limit: int | None = None) -> dict[str, Any]:
+    async def radarr_list_movies(
+        query: str | None = None, limit: int | None = None
+    ) -> dict[str, Any]:
         """Read-only. List movies already in Radarr. Filter with a title fragment or a tmdb id."""
         capped = clamp_int(limit, default=40, upper=100, label="limit")
         movies = as_dicts(await client.get("/movie"), "Movies")
@@ -83,7 +86,9 @@ def register_radarr(mcp: FastMCP, client: ArrClient) -> None:
         )
 
     @mcp.tool(annotations=READ)
-    async def radarr_missing(page: int | None = None, page_size: int | None = None) -> dict[str, Any]:
+    async def radarr_missing(
+        page: int | None = None, page_size: int | None = None
+    ) -> dict[str, Any]:
         """Read-only. Monitored movies that are wanted and still missing a file."""
         page_n = clamp_int(page, default=1, upper=1000, label="page")
         size_n = clamp_int(page_size, default=20, upper=50, label="page_size")
@@ -205,7 +210,9 @@ def register_radarr(mcp: FastMCP, client: ArrClient) -> None:
         This asks Radarr to search for a release. It does not delete anything
         or change settings.
         """
-        queued = await client.post("/command", json={"name": "MoviesSearch", "movieIds": [movie_id]})
+        queued = await client.post(
+            "/command", json={"name": "MoviesSearch", "movieIds": [movie_id]}
+        )
         if not isinstance(queued, dict):
             queued = {}
         return command_card(queued, movieId=movie_id)

@@ -51,7 +51,9 @@ def _wait_until(predicate, proc: subprocess.Popen[str], log_path: Path, timeout:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if proc.poll() is not None:
-            raise AssertionError(f"server exited {proc.returncode}: {log_path.read_text(errors='replace')}")
+            raise AssertionError(
+                f"server exited {proc.returncode}: {log_path.read_text(errors='replace')}"
+            )
         text = log_path.read_text(errors="replace") if log_path.exists() else ""
         if predicate(text):
             return text
@@ -111,6 +113,7 @@ async def test_http_root_lists_tools_and_rejects_missing_bearer(tmp_path: Path):
         text=True,
     )
     try:
+
         def _ready(text: str) -> bool:
             if f"http://0.0.0.0:{port}/" not in text:
                 return False
@@ -153,7 +156,17 @@ async def test_http_path_can_be_overridden(tmp_path: Path):
         text=True,
     )
     try:
-        _wait_until(lambda text: f"http://0.0.0.0:{port}/custom" in text, proc, log_path)
+
+        def _ready(text: str) -> bool:
+            if f"http://0.0.0.0:{port}/custom" not in text:
+                return False
+            try:
+                with socket.create_connection(("127.0.0.1", port), 0.2):
+                    return True
+            except OSError:
+                return False
+
+        _wait_until(_ready, proc, log_path)
         async with httpx.AsyncClient(timeout=5) as http:
             root = await http.post(f"http://127.0.0.1:{port}/", content=b"{}")
             guarded = await http.post(f"http://127.0.0.1:{port}/custom", content=b"{}")
@@ -171,7 +184,17 @@ def test_http_refuses_to_start_without_a_token(tmp_path: Path):
     log_path = tmp_path / "refuse.log"
     with log_path.open("w") as handle:
         completed = subprocess.run(
-            [sys.executable, "-m", "arr_mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "8765"],
+            [
+                sys.executable,
+                "-m",
+                "arr_mcp",
+                "--transport",
+                "http",
+                "--host",
+                "0.0.0.0",
+                "--port",
+                "8765",
+            ],
             env=_env(),
             cwd=ROOT,
             stdout=handle,

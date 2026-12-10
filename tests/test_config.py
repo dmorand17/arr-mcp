@@ -107,7 +107,10 @@ def test_url_secrets_are_not_echoed():
 
 
 def test_url_prefix_is_preserved():
-    assert normalize_base_url("http://sonarr:8989/sonarr/api/v3", "SONARR_URL") == "http://sonarr:8989/sonarr"
+    assert (
+        normalize_base_url("http://sonarr:8989/sonarr/api/v3", "SONARR_URL")
+        == "http://sonarr:8989/sonarr"
+    )
     assert normalize_http_path("/") == "/"
     assert normalize_http_path("/custom/") == "/custom"
 

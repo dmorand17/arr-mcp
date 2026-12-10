@@ -54,7 +54,15 @@ async def test_library_lookup_queue_missing_calendar_and_status():
         router.get(f"{API}/movie/lookup").mock(
             return_value=httpx.Response(
                 200,
-                json=[{"title": "Heat", "year": 1995, "tmdbId": 949, "imdbId": "tt0113277", "status": "released"}],
+                json=[
+                    {
+                        "title": "Heat",
+                        "year": 1995,
+                        "tmdbId": 949,
+                        "imdbId": "tt0113277",
+                        "status": "released",
+                    }
+                ],
             )
         )
         router.get(f"{API}/qualityprofile").mock(return_value=httpx.Response(200, json=PROFILES))
@@ -88,18 +96,30 @@ async def test_library_lookup_queue_missing_calendar_and_status():
                     "page": 1,
                     "pageSize": 20,
                     "totalRecords": 1,
-                    "records": [{"id": 4, "title": "Heat", "year": 1995, "tmdbId": 949, "hasFile": False}],
+                    "records": [
+                        {"id": 4, "title": "Heat", "year": 1995, "tmdbId": 949, "hasFile": False}
+                    ],
                 },
             )
         )
         router.get(f"{API}/calendar").mock(
             return_value=httpx.Response(
                 200,
-                json=[{"id": 4, "title": "Heat", "year": 1995, "tmdbId": 949, "digitalRelease": "1996-01-01"}],
+                json=[
+                    {
+                        "id": 4,
+                        "title": "Heat",
+                        "year": 1995,
+                        "tmdbId": 949,
+                        "digitalRelease": "1996-01-01",
+                    }
+                ],
             )
         )
         router.get(f"{API}/system/status").mock(
-            return_value=httpx.Response(200, json={"appName": "Radarr", "version": "5.17.0", "osName": "linux"})
+            return_value=httpx.Response(
+                200, json={"appName": "Radarr", "version": "5.17.0", "osName": "linux"}
+            )
         )
         router.get(f"{API}/health").mock(return_value=httpx.Response(200, json=[]))
         async with Client(_server()) as client:
@@ -107,7 +127,9 @@ async def test_library_lookup_queue_missing_calendar_and_status():
             lookup = await tool_data(client, "radarr_lookup_movie", {"term": "heat"})
             queue = await tool_data(client, "radarr_queue")
             missing = await tool_data(client, "radarr_missing")
-            calendar = await tool_data(client, "radarr_calendar", {"start": "1996-01-01", "end": "1996-02-01"})
+            calendar = await tool_data(
+                client, "radarr_calendar", {"start": "1996-01-01", "end": "1996-02-01"}
+            )
             status = await tool_data(client, "radarr_status")
             profiles = await tool_data(client, "radarr_list_quality_profiles")
             folders = await tool_data(client, "radarr_list_root_folders")
@@ -137,13 +159,19 @@ async def test_add_movie_and_search():
         router.get(f"{API}/qualityprofile").mock(return_value=httpx.Response(200, json=PROFILES))
         router.get(f"{API}/rootfolder").mock(return_value=httpx.Response(200, json=FOLDERS))
         posted = router.post(f"{API}/movie").mock(
-            return_value=httpx.Response(201, json={"id": 15, "title": "Heat", "year": 1995, "path": "/movies/Heat (1995)"})
+            return_value=httpx.Response(
+                201, json={"id": 15, "title": "Heat", "year": 1995, "path": "/movies/Heat (1995)"}
+            )
         )
         command = router.post(f"{API}/command").mock(
-            return_value=httpx.Response(201, json={"id": 6, "name": "MoviesSearch", "status": "queued"})
+            return_value=httpx.Response(
+                201, json={"id": 6, "name": "MoviesSearch", "status": "queued"}
+            )
         )
         async with Client(_server()) as client:
-            added = await tool_data(client, "radarr_add_movie", {"tmdb_id": 949, "search_for_movie": True})
+            added = await tool_data(
+                client, "radarr_add_movie", {"tmdb_id": 949, "search_for_movie": True}
+            )
             queued = await tool_data(client, "radarr_search", {"movie_id": 15})
     body = json.loads(posted.calls[0].request.content)
     assert body["tmdbId"] == 949
@@ -153,14 +181,19 @@ async def test_add_movie_and_search():
     assert body["addOptions"] == {"searchForMovie": True}
     assert added["added"] is True
     assert added["searchForMovie"] is True
-    assert json.loads(command.calls[0].request.content) == {"name": "MoviesSearch", "movieIds": [15]}
+    assert json.loads(command.calls[0].request.content) == {
+        "name": "MoviesSearch",
+        "movieIds": [15],
+    }
     assert queued["movieId"] == 15
 
 
 async def test_existing_movie_is_not_posted_again():
     with respx.mock(assert_all_called=False) as router:
         router.get(f"{API}/movie/lookup").mock(
-            return_value=httpx.Response(200, json=[{"id": 3, "title": "The Matrix", "tmdbId": 603, "year": 1999}])
+            return_value=httpx.Response(
+                200, json=[{"id": 3, "title": "The Matrix", "tmdbId": 603, "year": 1999}]
+            )
         )
         posted = router.post(f"{API}/movie").mock(return_value=httpx.Response(500))
         async with Client(_server()) as client:

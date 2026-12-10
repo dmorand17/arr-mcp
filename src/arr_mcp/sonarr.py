@@ -46,7 +46,9 @@ def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
         return await system_status(client)
 
     @mcp.tool(annotations=READ)
-    async def sonarr_list_series(query: str | None = None, limit: int | None = None) -> dict[str, Any]:
+    async def sonarr_list_series(
+        query: str | None = None, limit: int | None = None
+    ) -> dict[str, Any]:
         """Read-only. List series already in Sonarr. Filter with a title fragment or a tvdb id."""
         capped = clamp_int(limit, default=40, upper=100, label="limit")
         series = as_dicts(await client.get("/series"), "Series")
@@ -66,7 +68,9 @@ def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
         if not term or not term.strip():
             raise ToolError("term is required")
         capped = clamp_int(limit, default=8, upper=20, label="limit")
-        found = as_dicts(await client.get("/series/lookup", params={"term": term.strip()}), "Lookup")
+        found = as_dicts(
+            await client.get("/series/lookup", params={"term": term.strip()}), "Lookup"
+        )
         page = found[:capped]
         return {
             "matched": len(found),
@@ -98,7 +102,9 @@ def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
         )
 
     @mcp.tool(annotations=READ)
-    async def sonarr_missing(page: int | None = None, page_size: int | None = None) -> dict[str, Any]:
+    async def sonarr_missing(
+        page: int | None = None, page_size: int | None = None
+    ) -> dict[str, Any]:
         """Read-only. Monitored episodes that are wanted and still missing a file."""
         page_n = clamp_int(page, default=1, upper=1000, label="page")
         size_n = clamp_int(page_size, default=20, upper=50, label="page_size")
@@ -228,7 +234,9 @@ def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
         }
 
     @mcp.tool(annotations=WRITE)
-    async def sonarr_search(series_id: int | None = None, episode_id: int | None = None) -> dict[str, Any]:
+    async def sonarr_search(
+        series_id: int | None = None, episode_id: int | None = None
+    ) -> dict[str, Any]:
         """WRITE: queue a Sonarr search for one series or one episode.
 
         This asks Sonarr to search for releases. It does not delete anything

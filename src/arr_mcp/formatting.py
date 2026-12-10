@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from fastmcp.exceptions import ToolError
@@ -73,7 +73,7 @@ def calendar_range(
 ) -> tuple[str, str]:
     span = 7 if start and end else clamp_int(days, default=7, upper=60, label="days")
     try:
-        start_day = date.fromisoformat(start) if start else datetime.now(timezone.utc).date()
+        start_day = date.fromisoformat(start) if start else datetime.now(UTC).date()
         end_day = date.fromisoformat(end) if end else start_day + timedelta(days=span)
     except ValueError:
         raise ToolError("Dates must be YYYY-MM-DD") from None
@@ -82,7 +82,12 @@ def calendar_range(
     return start_day.isoformat(), end_day.isoformat()
 
 
-def matches(item: dict[str, Any], query: str | None, text_fields: tuple[str, ...], id_fields: tuple[str, ...]) -> bool:
+def matches(
+    item: dict[str, Any],
+    query: str | None,
+    text_fields: tuple[str, ...],
+    id_fields: tuple[str, ...],
+) -> bool:
     if query is None or not query.strip():
         return True
     needle = query.strip()
@@ -279,7 +284,9 @@ def queue_card(record: dict[str, Any], *, parent_key: str) -> dict[str, Any]:
         item["seriesId"] = record.get("seriesId") or (parent or {}).get("id")
         if episode:
             item["episodeId"] = record.get("episodeId") or episode.get("id")
-            item["episode"] = episode_code(episode.get("seasonNumber"), episode.get("episodeNumber"))
+            item["episode"] = episode_code(
+                episode.get("seasonNumber"), episode.get("episodeNumber")
+            )
             item["episodeTitle"] = episode.get("title")
     else:
         item["movieId"] = record.get("movieId") or (parent or {}).get("id")
@@ -338,9 +345,7 @@ def status_card(app: str, status: dict[str, Any], health: list[dict[str, Any]]) 
         if isinstance(item, dict)
     ]
     unhealthy = any(str(item.get("type") or "").lower() in {"warning", "error"} for item in issues)
-    os_name = " ".join(
-        part for part in (status.get("osName"), status.get("osVersion")) if part
-    )
+    os_name = " ".join(part for part in (status.get("osName"), status.get("osVersion")) if part)
     return drop_none(
         {
             "app": status.get("appName") or app,

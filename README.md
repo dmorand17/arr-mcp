@@ -1,14 +1,84 @@
-# arr-mcp
+<p align="center">
+  <img src="assets/banner.svg" alt="arr-mcp — Sonarr + Radarr for AI agents over MCP" width="100%">
+</p>
+
+<p align="center">
+  <img src="assets/icon.svg" alt="" width="88">
+</p>
+
+<h1 align="center">arr-mcp</h1>
+
+<p align="center">
+  Sonarr + Radarr for AI agents over MCP.
+</p>
+
+<p align="center">
+  <a href="https://github.com/dmorand17/arr-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dmorand17/arr-mcp/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://www.python.org/downloads/"><img alt="Python 3.14+" src="https://img.shields.io/badge/Python-3.14%2B-3776AB?style=flat-square&logo=python&logoColor=white"></a>
+  <a href="https://github.com/PrefectHQ/fastmcp"><img alt="FastMCP 2.x" src="https://img.shields.io/badge/FastMCP-2.x-5B4DFF?style=flat-square"></a>
+  <a href="https://modelcontextprotocol.io"><img alt="MCP stdio and streamable HTTP" src="https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-111827?style=flat-square"></a>
+</p>
 
 A small MCP server for a personal Sonarr and Radarr v3 library. It speaks stdio, so Claude Desktop can launch it, and streamable HTTP, so a remote agent can reach it through the existing Cloudflare Tunnel at [https://mcp.dougie-mo.cc](https://mcp.dougie-mo.cc).
 
-HTTP mode listens on `0.0.0.0` and requires `Authorization: Bearer <MCP_AUTH_TOKEN>` on every request to the MCP endpoint. The path is `/` (`MCP_HTTP_PATH`), so the public URL has no extra path segment. v1 auth is that static bearer token. GitHub and Google sign-in are on the roadmap and are not enabled.
+The banner and icon are original artwork for this project.
 
-Sonarr and Radarr API keys are sent only as the `X-Api-Key` header. The process does not log the bearer token or the API keys.
+## Quick start
+
+Add the service to the Compose file that already runs `sonarr` and `radarr`. On that shared network the app names resolve as `http://sonarr:8989` and `http://radarr:7878`.
+
+```bash
+export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
+export SONARR_API_KEY=your-sonarr-api-key
+export RADARR_API_KEY=your-radarr-api-key
+```
+
+```yaml
+services:
+  arr-mcp:
+    build: ./arr-mcp
+    image: arr-mcp:local
+    restart: unless-stopped
+    environment:
+      MCP_TRANSPORT: http
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "8000"
+      MCP_HTTP_PATH: "/"
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN}
+      SONARR_URL: http://sonarr:8989
+      SONARR_API_KEY: ${SONARR_API_KEY}
+      RADARR_URL: http://radarr:7878
+      RADARR_API_KEY: ${RADARR_API_KEY}
+```
+
+`build: ./arr-mcp` is the directory that contains this Dockerfile. `docker-compose.yml` in this repo is the same service for when Sonarr and Radarr live in another Compose project: set `MEDIA_NETWORK` to that network (`docker network ls`, often `<project>_default`).
+
+```bash
+export MEDIA_NETWORK=your_network_name
+docker compose up --build -d
+```
+
+Point the existing Cloudflare Tunnel at the container. Leave the path alone so `https://mcp.dougie-mo.cc` arrives as `/`.
+
+```yaml
+ingress:
+  - hostname: mcp.dougie-mo.cc
+    service: http://arr-mcp:8000
+  # keep your other hostnames above the catch-all
+  - service: http_status:404
+```
+
+Clients use `https://mcp.dougie-mo.cc` and `Authorization: Bearer <MCP_AUTH_TOKEN>`.
+
+## Tools
 
 Write tools add a series or movie, or queue a search. Everything else is read-only. There are no delete tools, no settings tools, and no indexer tools.
 
-## Tools
+If only one of Sonarr or Radarr is configured, only that app's tools are registered.
+
+Add defaults: one quality profile is used as-is; otherwise a profile named like `HD-1080p` or `Any`. One root folder is used as-is; otherwise the accessible folder with the most free space. `search_for_missing` and `search_for_movie` default to false, so adding a title does not start a download search unless you ask.
+
+### Sonarr
 
 | Tool | Access | What it returns or does |
 | --- | --- | --- |
@@ -22,6 +92,11 @@ Write tools add a series or movie, or queue a search. Everything else is read-on
 | `sonarr_calendar` | Read-only | Upcoming episodes, default next 7 days |
 | `sonarr_add_series` | WRITE | Add a series by `tvdb_id`. Profile and root folder default when omitted, and the result names the choice |
 | `sonarr_search` | WRITE | Queue `SeriesSearch` or `EpisodeSearch` |
+
+### Radarr
+
+| Tool | Access | What it returns or does |
+| --- | --- | --- |
 | `radarr_status` | Read-only | Radarr version and health checks |
 | `radarr_list_movies` | Read-only | Library movies, with an optional title or tmdb id filter |
 | `radarr_lookup_movie` | Read-only | `movie/lookup` by name, including `tmdbId` |
@@ -33,9 +108,98 @@ Write tools add a series or movie, or queue a search. Everything else is read-on
 | `radarr_add_movie` | WRITE | Add a movie by `tmdb_id`. Profile and root folder default when omitted |
 | `radarr_search` | WRITE | Queue `MoviesSearch` |
 
-If only one of Sonarr or Radarr is configured, only that app's tools are registered.
+## Clients
 
-Add defaults: one quality profile is used as-is; otherwise a profile named like `HD-1080p` or `Any`. One root folder is used as-is; otherwise the accessible folder with the most free space. `search_for_missing` and `search_for_movie` default to false, so adding a title does not start a download search unless you ask.
+### Claude Desktop
+
+stdio example for `claude_desktop_config.json`. On macOS that file is `~/Library/Application Support/Claude/claude_desktop_config.json`. On Linux it is `~/.config/Claude/claude_desktop_config.json`.
+
+Use localhost URLs when Claude Desktop and the *arr apps are on the same machine. The Docker service names `sonarr` and `radarr` resolve only inside the compose network.
+
+```json
+{
+  "mcpServers": {
+    "arr-mcp": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "/ABSOLUTE/PATH/TO/arr-mcp",
+        "arr-mcp"
+      ],
+      "env": {
+        "SONARR_URL": "http://127.0.0.1:8989",
+        "SONARR_API_KEY": "your-sonarr-api-key",
+        "RADARR_URL": "http://127.0.0.1:7878",
+        "RADARR_API_KEY": "your-radarr-api-key"
+      }
+    }
+  }
+}
+```
+
+stdio does not use `MCP_AUTH_TOKEN`. The local process is the trust boundary.
+
+### Claude Code and other remote HTTP clients
+
+Streamable HTTP clients, including Claude Code, call the public URL and send the bearer token on every request:
+
+```json
+{
+  "mcpServers": {
+    "arr-mcp": {
+      "type": "http",
+      "url": "https://mcp.dougie-mo.cc",
+      "headers": {
+        "Authorization": "Bearer your-mcp-auth-token"
+      }
+    }
+  }
+}
+```
+
+Claude Desktop can use the same URL and `Authorization: Bearer` header when it is talking to the tunnel instead of launching a local process. Omit `type` there if that client only accepts `url` and `headers`.
+
+## Security
+
+- HTTP mode listens on `0.0.0.0` and requires `Authorization: Bearer <MCP_AUTH_TOKEN>` on every request to the MCP endpoint. The path is `/` (`MCP_HTTP_PATH`), so the public URL has no extra path segment. v1 auth is that static bearer token. GitHub and Google sign-in are on the roadmap and are not enabled.
+- The server exits with status 2 if `MCP_AUTH_TOKEN` is missing, before it binds the port. Generate one with `openssl rand -hex 32`. Use at least 16 characters; shorter tokens log a warning and still work.
+- A request without the bearer token gets HTTP 401. Check with:
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://mcp.dougie-mo.cc \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{}'
+```
+
+- Sonarr and Radarr API keys are sent only as the `X-Api-Key` header. The process does not log the bearer token or the API keys.
+- Set both the URL and the API key for an app, or neither. A URL with a username, password, or query string is rejected.
+- The published host port in `docker-compose.yml` is left commented out. Containers on the same network use `http://arr-mcp:8000`. Uncomment `127.0.0.1:8000:8000` only when cloudflared runs on the host and needs a localhost port. That publish is bound to the host loopback; the server inside the container still listens on `0.0.0.0`.
+- You can put a Cloudflare Access application in front of `mcp.dougie-mo.cc`. A service token is the option that works for non-browser MCP clients. Create the token in Zero Trust, then add an Access application for the hostname with a Service Auth policy that includes that token. The client sends the Access headers in addition to the MCP bearer token. Access checks them at the edge. The server still requires `Authorization: Bearer <MCP_AUTH_TOKEN>`.
+
+```http
+Authorization: Bearer your-mcp-auth-token
+CF-Access-Client-Id: your-access-client-id
+CF-Access-Client-Secret: your-access-client-secret
+```
+
+```json
+{
+  "mcpServers": {
+    "arr-mcp": {
+      "url": "https://mcp.dougie-mo.cc",
+      "headers": {
+        "Authorization": "Bearer your-mcp-auth-token",
+        "CF-Access-Client-Id": "your-access-client-id",
+        "CF-Access-Client-Secret": "your-access-client-secret"
+      }
+    }
+  }
+}
+```
+
+A browser login policy is a poor fit for an agent. Use the service token for those clients.
 
 ## Configuration
 
@@ -52,13 +216,11 @@ Add defaults: one quality profile is used as-is; otherwise a profile named like 
 | `MCP_AUTH_TOKEN` | HTTP | Bearer token. HTTP mode refuses to start when this is unset. |
 | `ARR_HTTP_TIMEOUT` | No | Seconds for each Sonarr/Radarr call. Default `30`. |
 
-Set both the URL and the API key for an app, or neither. A URL with a username, password, or query string is rejected. Copy `.env.example` to `.env` for local runs. `.env` is gitignored.
-
-Generate a token with `openssl rand -hex 32`. Use at least 16 characters; shorter tokens log a warning and still work.
+Copy `.env.example` to `.env` for local runs. `.env` is gitignored.
 
 ## Run locally
 
-Install [uv](https://docs.astral.sh/uv/), then:
+Requires Python 3.14. Install [uv](https://docs.astral.sh/uv/), then:
 
 ```bash
 uv sync --extra dev
@@ -93,108 +255,13 @@ export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
 uv run arr-mcp
 ```
 
-From the machine running the process the endpoint is `http://127.0.0.1:8000/`. A request without the bearer token gets HTTP 401. The public URL, once the tunnel is pointed at this port, is `https://mcp.dougie-mo.cc`.
-
-## Claude Desktop
-
-stdio example for `claude_desktop_config.json`. On macOS that file is `~/Library/Application Support/Claude/claude_desktop_config.json`. On Linux it is `~/.config/Claude/claude_desktop_config.json`.
-
-Use localhost URLs when Claude Desktop and the *arr apps are on the same machine. The Docker service names `sonarr` and `radarr` resolve only inside the compose network.
-
-```json
-{
-  "mcpServers": {
-    "arr-mcp": {
-      "command": "uv",
-      "args": [
-        "run",
-        "--directory",
-        "/ABSOLUTE/PATH/TO/arr-mcp",
-        "arr-mcp"
-      ],
-      "env": {
-        "SONARR_URL": "http://127.0.0.1:8989",
-        "SONARR_API_KEY": "your-sonarr-api-key",
-        "RADARR_URL": "http://127.0.0.1:7878",
-        "RADARR_API_KEY": "your-radarr-api-key"
-      }
-    }
-  }
-}
-```
-
-stdio does not use `MCP_AUTH_TOKEN`. The local process is the trust boundary.
-
-A remote client that speaks streamable HTTP uses the public URL and the bearer header:
-
-```json
-{
-  "mcpServers": {
-    "arr-mcp": {
-      "url": "https://mcp.dougie-mo.cc",
-      "headers": {
-        "Authorization": "Bearer your-mcp-auth-token"
-      }
-    }
-  }
-}
-```
-
-## HTTP mode
-
-Start with `--transport http` or `MCP_TRANSPORT=http`, `MCP_HOST=0.0.0.0`, and `MCP_AUTH_TOKEN` set. The server exits with status 2 if the token is missing, before it binds the port.
-
-Clients send:
-
-```http
-Authorization: Bearer your-mcp-auth-token
-```
-
-Check that an anonymous request is rejected:
-
-```bash
-curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://mcp.dougie-mo.cc \
-  -H 'Content-Type: application/json' \
-  -H 'Accept: application/json, text/event-stream' \
-  -d '{}'
-```
-
-That returns `401`. A real MCP client completes the streamable HTTP handshake at `https://mcp.dougie-mo.cc` with the same header.
+From the machine running the process the endpoint is `http://127.0.0.1:8000/`. The public URL, once the tunnel is pointed at this port, is `https://mcp.dougie-mo.cc`.
 
 The HTTP handler is stateless and answers with JSON, which suits a single tunnel hop. The container healthcheck is a TCP connect to `127.0.0.1` inside the container, which works because the process listens on `0.0.0.0`.
 
-## Docker Compose
-
-`docker-compose.yml` is an example service to run next to existing `sonarr` and `radarr` containers. It uses those service names:
-
-- `SONARR_URL=http://sonarr:8989`
-- `RADARR_URL=http://radarr:7878`
-
-Put the service on the same Docker network as those containers. `MEDIA_NETWORK` defaults to `media`; set it to the network you already have (`docker network ls`, often `<project>_default`).
-
-```bash
-export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
-export SONARR_API_KEY=your-sonarr-api-key
-export RADARR_API_KEY=your-radarr-api-key
-export MEDIA_NETWORK=your_network_name
-docker compose up --build -d
-```
-
-The published host port is left commented out. Containers on the same network use `http://arr-mcp:8000`. Uncomment `127.0.0.1:8000:8000` only when cloudflared runs on the host and needs a localhost port. That publish is bound to the host loopback; the server inside the container still listens on `0.0.0.0`.
-
 ## Cloudflare Tunnel
 
-Add this ingress rule to the existing tunnel. It forwards the hostname to the container. Leave the path alone so a request for `https://mcp.dougie-mo.cc` arrives as `/`.
-
-```yaml
-ingress:
-  - hostname: mcp.dougie-mo.cc
-    service: http://arr-mcp:8000
-  # keep your other hostnames above the catch-all
-  - service: http_status:404
-```
-
-cloudflared has to be on the same Docker network as `arr-mcp` for that service name to resolve. If cloudflared is a host service instead, publish `127.0.0.1:8000:8000` and use:
+cloudflared has to be on the same Docker network as `arr-mcp` for `http://arr-mcp:8000` to resolve. If cloudflared is a host service instead, publish `127.0.0.1:8000:8000` and use:
 
 ```yaml
 ingress:
@@ -204,40 +271,6 @@ ingress:
 ```
 
 In the Cloudflare dashboard, add the public hostname `mcp.dougie-mo.cc` on the tunnel you already run (or a CNAME to `<tunnel-id>.cfargotunnel.com` if you manage DNS yourself).
-
-Clients use:
-
-- URL: `https://mcp.dougie-mo.cc`
-- Header: `Authorization: Bearer <MCP_AUTH_TOKEN>`
-
-## Optional Cloudflare Access
-
-You can put a Cloudflare Access application in front of `mcp.dougie-mo.cc`. A service token is the option that works for non-browser MCP clients. Create the token in Zero Trust, then add an Access application for the hostname with a Service Auth policy that includes that token.
-
-The client sends the Access headers in addition to the MCP bearer token. Access checks them at the edge. The server still requires `Authorization: Bearer <MCP_AUTH_TOKEN>`.
-
-```http
-Authorization: Bearer your-mcp-auth-token
-CF-Access-Client-Id: your-access-client-id
-CF-Access-Client-Secret: your-access-client-secret
-```
-
-```json
-{
-  "mcpServers": {
-    "arr-mcp": {
-      "url": "https://mcp.dougie-mo.cc",
-      "headers": {
-        "Authorization": "Bearer your-mcp-auth-token",
-        "CF-Access-Client-Id": "your-access-client-id",
-        "CF-Access-Client-Secret": "your-access-client-secret"
-      }
-    }
-  }
-}
-```
-
-A browser login policy is a poor fit for an agent. Use the service token for those clients.
 
 ## Roadmap
 
@@ -253,8 +286,12 @@ OAuth is what [claude.ai](https://claude.ai) web custom connectors need: they di
 
 ```bash
 uv sync --extra dev
+uv run ruff check
+uv run ruff format --check
 uv run pytest
 ```
+
+CI on `main` and on pull requests runs those checks on Python 3.14 and builds the Docker image without pushing it. Dependabot opens weekly update PRs for Python (`uv`), GitHub Actions, and the Docker base image. Minor and patch updates are grouped.
 
 The suite mocks Sonarr and Radarr with respx, checks that HTTP mode is bearer-only, and starts the server on stdio and on streamable HTTP. The HTTP checks cover the root path, a custom `MCP_HTTP_PATH`, a 401 when the bearer token is missing, and a refusal to start when `MCP_AUTH_TOKEN` is unset.
 

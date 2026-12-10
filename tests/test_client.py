@@ -28,7 +28,9 @@ async def test_request_keeps_the_url_prefix_and_redacts_the_key(client: ArrClien
 async def test_redirects_do_not_include_the_location_header(client: ArrClient):
     with respx.mock() as router:
         router.get("http://host/sonarr/api/v3/series").mock(
-            return_value=httpx.Response(302, headers={"Location": "http://evil.example/super-secret-key"})
+            return_value=httpx.Response(
+                302, headers={"Location": "http://evil.example/super-secret-key"}
+            )
         )
         with pytest.raises(ToolError) as exc:
             await client.get("/series")
