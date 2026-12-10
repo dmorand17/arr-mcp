@@ -19,7 +19,7 @@
   <a href="https://modelcontextprotocol.io"><img alt="MCP stdio and streamable HTTP" src="https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-111827?style=flat-square"></a>
 </p>
 
-A small MCP server for a personal Sonarr and Radarr v3 library. It speaks stdio, so Claude Desktop can launch it, and streamable HTTP, so a remote agent can reach it through the existing Cloudflare Tunnel at [https://mcp.dougie-mo.cc](https://mcp.dougie-mo.cc).
+A small MCP server for a personal Sonarr and Radarr v3 library. It speaks stdio, so Claude Desktop can launch it, and streamable HTTP, so a remote agent can reach it through the existing Cloudflare Tunnel at [https://mcp.example.com](https://mcp.example.com).
 
 The banner and icon are original artwork for this project.
 
@@ -58,17 +58,17 @@ export MEDIA_NETWORK=your_network_name
 docker compose up --build -d
 ```
 
-Point the existing Cloudflare Tunnel at the container. Leave the path alone so `https://mcp.dougie-mo.cc` arrives as `/`.
+Point the existing Cloudflare Tunnel at the container. Leave the path alone so `https://mcp.example.com` arrives as `/`.
 
 ```yaml
 ingress:
-  - hostname: mcp.dougie-mo.cc
+  - hostname: mcp.example.com
     service: http://arr-mcp:8000
   # keep your other hostnames above the catch-all
   - service: http_status:404
 ```
 
-Clients use `https://mcp.dougie-mo.cc` and `Authorization: Bearer <MCP_AUTH_TOKEN>`.
+Clients use `https://mcp.example.com` and `Authorization: Bearer <MCP_AUTH_TOKEN>`.
 
 ## Tools
 
@@ -149,7 +149,7 @@ Streamable HTTP clients, including Claude Code, call the public URL and send the
   "mcpServers": {
     "arr-mcp": {
       "type": "http",
-      "url": "https://mcp.dougie-mo.cc",
+      "url": "https://mcp.example.com",
       "headers": {
         "Authorization": "Bearer your-mcp-auth-token"
       }
@@ -167,7 +167,7 @@ Claude Desktop can use the same URL and `Authorization: Bearer` header when it i
 - A request without the bearer token gets HTTP 401. Check with:
 
 ```bash
-curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://mcp.dougie-mo.cc \
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://mcp.example.com \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -d '{}'
@@ -176,7 +176,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://mcp.dougie-mo.cc \
 - Sonarr and Radarr API keys are sent only as the `X-Api-Key` header. The process does not log the bearer token or the API keys.
 - Set both the URL and the API key for an app, or neither. A URL with a username, password, or query string is rejected.
 - The published host port in `docker-compose.yml` is left commented out. Containers on the same network use `http://arr-mcp:8000`. Uncomment `127.0.0.1:8000:8000` only when cloudflared runs on the host and needs a localhost port. That publish is bound to the host loopback; the server inside the container still listens on `0.0.0.0`.
-- You can put a Cloudflare Access application in front of `mcp.dougie-mo.cc`. A service token is the option that works for non-browser MCP clients. Create the token in Zero Trust, then add an Access application for the hostname with a Service Auth policy that includes that token. The client sends the Access headers in addition to the MCP bearer token. Access checks them at the edge. The server still requires `Authorization: Bearer <MCP_AUTH_TOKEN>`.
+- You can put a Cloudflare Access application in front of `mcp.example.com`. A service token is the option that works for non-browser MCP clients. Create the token in Zero Trust, then add an Access application for the hostname with a Service Auth policy that includes that token. The client sends the Access headers in addition to the MCP bearer token. Access checks them at the edge. The server still requires `Authorization: Bearer <MCP_AUTH_TOKEN>`.
 
 ```http
 Authorization: Bearer your-mcp-auth-token
@@ -188,7 +188,7 @@ CF-Access-Client-Secret: your-access-client-secret
 {
   "mcpServers": {
     "arr-mcp": {
-      "url": "https://mcp.dougie-mo.cc",
+      "url": "https://mcp.example.com",
       "headers": {
         "Authorization": "Bearer your-mcp-auth-token",
         "CF-Access-Client-Id": "your-access-client-id",
@@ -220,7 +220,7 @@ Copy `.env.example` to `.env` for local runs. `.env` is gitignored.
 
 ## Run locally
 
-Requires Python 3.14. Install [uv](https://docs.astral.sh/uv/), then:
+Requires Python 3.14. The `arr-mcp` command is a Typer CLI. Install [uv](https://docs.astral.sh/uv/), then:
 
 ```bash
 uv sync --extra dev
@@ -255,7 +255,9 @@ export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
 uv run arr-mcp
 ```
 
-From the machine running the process the endpoint is `http://127.0.0.1:8000/`. The public URL, once the tunnel is pointed at this port, is `https://mcp.dougie-mo.cc`.
+From the machine running the process the endpoint is `http://127.0.0.1:8000/`. The public URL, once the tunnel is pointed at this port, is `https://mcp.example.com`.
+
+`arr-mcp --help` lists the flags. `arr-mcp --version` prints the version and exits. `--transport` is `stdio` or `http` (default `stdio`) and overrides `MCP_TRANSPORT`. `--host` overrides `MCP_HOST` (default `0.0.0.0`), `--port` overrides `MCP_PORT` (default `8000`), and `--http-path` overrides `MCP_HTTP_PATH` (default `/`). `MCP_AUTH_TOKEN` is environment-only, so the bearer token is not a command-line argument. HTTP mode still exits with status 2 and a clear message when that variable is unset.
 
 The HTTP handler is stateless and answers with JSON, which suits a single tunnel hop. The container healthcheck is a TCP connect to `127.0.0.1` inside the container, which works because the process listens on `0.0.0.0`.
 
@@ -265,12 +267,12 @@ cloudflared has to be on the same Docker network as `arr-mcp` for `http://arr-mc
 
 ```yaml
 ingress:
-  - hostname: mcp.dougie-mo.cc
+  - hostname: mcp.example.com
     service: http://127.0.0.1:8000
   - service: http_status:404
 ```
 
-In the Cloudflare dashboard, add the public hostname `mcp.dougie-mo.cc` on the tunnel you already run (or a CNAME to `<tunnel-id>.cfargotunnel.com` if you manage DNS yourself).
+In the Cloudflare dashboard, add the public hostname `mcp.example.com` on the tunnel you already run (or a CNAME to `<tunnel-id>.cfargotunnel.com` if you manage DNS yourself).
 
 ## Roadmap
 
@@ -280,7 +282,7 @@ v1 is static bearer-token auth only. `build_auth()` in `arr_mcp.auth` is the onl
 
 2. **Google OAuth.** Sign-in through FastMCP's `GoogleProvider` (`fastmcp.server.auth.providers.google`), restricted to an allowlist of Google email addresses. `allow_google_email` checks the `email` claim. The same static token remains the fallback for non-OAuth clients.
 
-OAuth is what [claude.ai](https://claude.ai) web custom connectors need: they discover the server, register a client, and complete a browser login. FastMCP stores that registration and the issued tokens in `client_storage` (a disk store when you do not pass one). The container filesystem is ephemeral, so that store needs a persistent volume, for example `/var/lib/arr-mcp/oauth`, or the connector has to register again after every restart. The public base URL for both providers is `https://mcp.dougie-mo.cc`.
+OAuth is what [claude.ai](https://claude.ai) web custom connectors need: they discover the server, register a client, and complete a browser login. FastMCP stores that registration and the issued tokens in `client_storage` (a disk store when you do not pass one). The container filesystem is ephemeral, so that store needs a persistent volume, for example `/var/lib/arr-mcp/oauth`, or the connector has to register again after every restart. The public base URL for both providers is `https://mcp.example.com`.
 
 ## Tests
 
@@ -301,5 +303,5 @@ The suite mocks Sonarr and Radarr with respx, checks that HTTP mode is bearer-on
 - `SONARR_URL` and `RADARR_URL` when you are not using the compose service names. On the host those are `http://127.0.0.1:8989` and `http://127.0.0.1:7878`.
 - `MCP_AUTH_TOKEN` for any HTTP or tunnel deployment (`openssl rand -hex 32`).
 - `MEDIA_NETWORK` so compose joins the network where the `sonarr` and `radarr` containers already live.
-- The ingress rule above on the tunnel you already run, plus the hostname `mcp.dougie-mo.cc`.
+- The ingress rule above on the tunnel you already run, plus the hostname `mcp.example.com`.
 - Optionally, a Cloudflare Access service token and the `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers on remote clients.

@@ -14,8 +14,8 @@ async def test_readme_documents_every_tool_and_the_public_url():
     compose = (ROOT / "docker-compose.yml").read_text()
     for name in names:
         assert name in readme
-    assert "https://mcp.dougie-mo.cc" in readme
-    assert "mcp.dougie-mo.cc/mcp" not in readme
+    assert "https://mcp.example.com" in readme
+    assert "mcp.example.com/mcp" not in readme
     assert "Authorization: Bearer" in readme
     assert "CF-Access-Client-Id" in readme
     assert "CF-Access-Client-Secret" in readme
@@ -24,7 +24,7 @@ async def test_readme_documents_every_tool_and_the_public_url():
     assert "MCP_HTTP_PATH" in readme
     assert "0.0.0.0" in readme
     assert "X-Api-Key" in readme
-    assert "hostname: mcp.dougie-mo.cc" in readme
+    assert "hostname: mcp.example.com" in readme
     assert "service: http://arr-mcp:8000" in readme
     assert "GitHubProvider" in readme
     assert "GoogleProvider" in readme

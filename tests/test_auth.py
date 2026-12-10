@@ -32,9 +32,9 @@ def test_http_build_auth_refuses_a_missing_token():
 
 
 def test_allowlists_are_case_insensitive_and_empty_rejects():
-    assert allow_github_login({"login": "Dougie-Mo"}, {"dougie-mo"})
-    assert not allow_github_login({"login": "someone-else"}, {"dougie-mo"})
-    assert not allow_github_login({"login": "dougie-mo"}, set())
+    assert allow_github_login({"login": "Your-Server"}, {"your-server"})
+    assert not allow_github_login({"login": "someone-else"}, {"your-server"})
+    assert not allow_github_login({"login": "your-server"}, set())
     assert allow_google_email({"email": "Doug@Example.com"}, {"doug@example.com"})
     assert not allow_google_email({"email": "doug@example.com"}, {"other@example.com"})
     assert not allow_google_email({}, {"doug@example.com"})

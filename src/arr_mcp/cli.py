@@ -2,15 +2,39 @@
 
 from __future__ import annotations
 
-import argparse
 import logging
-import sys
+from enum import StrEnum
+from typing import Annotated
 
+import typer
+
+from arr_mcp import __version__
 from arr_mcp.config import ConfigError, Settings, load_settings
 from arr_mcp.logging import configure_logging
 from arr_mcp.server import build_server
 
 logger = logging.getLogger("arr_mcp")
+
+app = typer.Typer(
+    name="arr-mcp",
+    help="MCP server for a personal Sonarr and Radarr library.",
+    add_completion=False,
+    no_args_is_help=False,
+    pretty_exceptions_enable=False,
+)
+
+
+class Transport(StrEnum):
+    """How this process speaks MCP."""
+
+    stdio = "stdio"
+    http = "http"
+
+
+def _version(value: bool) -> None:
+    if value:
+        typer.echo(f"arr-mcp {__version__}")
+        raise typer.Exit()
 
 
 def log_startup(settings: Settings) -> None:
@@ -27,32 +51,58 @@ def log_startup(settings: Settings) -> None:
         logger.warning("MCP_AUTH_TOKEN is shorter than 16 characters. Use a long random token.")
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(
-        prog="arr-mcp",
-        description="MCP server for a personal Sonarr and Radarr library",
-    )
-    parser.add_argument("--transport", choices=("stdio", "http"), default=None)
-    parser.add_argument("--host", default=None, help="HTTP bind address. Default 0.0.0.0")
-    parser.add_argument("--port", type=int, default=None, help="HTTP port. Default 8000")
-    parser.add_argument(
-        "--http-path",
-        default=None,
-        help="Streamable HTTP path. Default / (MCP_HTTP_PATH). The public URL has no extra path.",
-    )
-    args = parser.parse_args(argv)
+@app.callback(invoke_without_command=True)
+def cli(
+    transport: Annotated[
+        Transport,
+        typer.Option(
+            "--transport",
+            help="stdio or http. Defaults to stdio.",
+            envvar="MCP_TRANSPORT",
+            case_sensitive=False,
+        ),
+    ] = Transport.stdio,
+    host: Annotated[
+        str,
+        typer.Option("--host", help="HTTP bind address.", envvar="MCP_HOST", show_default=True),
+    ] = "0.0.0.0",
+    port: Annotated[
+        int,
+        typer.Option("--port", help="HTTP port.", envvar="MCP_PORT", show_default=True),
+    ] = 8000,
+    http_path: Annotated[
+        str,
+        typer.Option(
+            "--http-path",
+            help="Streamable HTTP path. The public URL has no extra path when this is /.",
+            envvar="MCP_HTTP_PATH",
+            show_default=True,
+        ),
+    ] = "/",
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            help="Show the version and exit.",
+            callback=_version,
+            is_eager=True,
+        ),
+    ] = False,
+) -> None:
+    """Run the MCP server. HTTP mode reads MCP_AUTH_TOKEN from the environment."""
+    del version
     try:
         settings = load_settings(
-            transport=args.transport,
-            host=args.host,
-            port=args.port,
-            http_path=args.http_path,
+            transport=transport.value,
+            host=host,
+            port=port,
+            http_path=http_path,
         )
         configure_logging(settings.secret_values())
         server = build_server(settings)
     except ConfigError as exc:
-        print(f"arr-mcp: {exc}", file=sys.stderr)
-        raise SystemExit(2) from None
+        typer.echo(f"arr-mcp: {exc}", err=True)
+        raise typer.Exit(code=2) from None
 
     log_startup(settings)
     if settings.transport == "http":
@@ -68,3 +118,7 @@ def main(argv: list[str] | None = None) -> None:
         )
         return
     server.run(transport="stdio", show_banner=False)
+
+
+def main(argv: list[str] | None = None) -> None:
+    app(args=argv)

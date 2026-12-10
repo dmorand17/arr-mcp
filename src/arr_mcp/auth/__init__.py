@@ -11,7 +11,7 @@ server. The intended shape is:
 - ``EnvBearerAuth`` still accepted, so clients that only have a bearer token
   keep working
 
-Those providers need a public base URL (https://mcp.dougie-mo.cc) and a
+Those providers need a public base URL (https://mcp.example.com) and a
 persistent ``client_storage`` directory. claude.ai web connectors register an
 OAuth client dynamically; that registration is lost if the container disk is
 ephemeral. See the README roadmap.
