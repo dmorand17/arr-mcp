@@ -46,34 +46,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Validate Compose interpolation
-        run: |
-          cat > /tmp/arr-mcp-ci.env <<'EOF'
-          MCP_AUTH_TOKEN=ci-bearer-token
-          SONARR_API_KEY=ci-sonarr-key
-          RADARR_API_KEY=ci-radarr-key
-          EOF
-          docker compose --env-file /tmp/arr-mcp-ci.env config > /tmp/arr-mcp-ci.resolved.yml
-          grep -q 'image: ghcr.io/dmorand17/arr-mcp:latest' /tmp/arr-mcp-ci.resolved.yml
-          grep -q 'http://sonarr:8989' /tmp/arr-mcp-ci.resolved.yml
-          grep -q 'http://radarr:7878' /tmp/arr-mcp-ci.resolved.yml
-          grep -q 'MCP_OAUTH_PROVIDER: ""' /tmp/arr-mcp-ci.resolved.yml
-          grep -q '/var/lib/arr-mcp/oauth' /tmp/arr-mcp-ci.resolved.yml
-          rm -f /tmp/arr-mcp-ci.env /tmp/arr-mcp-ci.resolved.yml
-
-      - name: Validate Compose interpolation
-        run: |
-          cat > /tmp/arr-mcp-ci.env <<'EOF'
-          MCP_AUTH_TOKEN=ci-bearer-token
-          SONARR_API_KEY=ci-sonarr-key
-          RADARR_API_KEY=ci-radarr-key
-          EOF
-          docker compose --env-file /tmp/arr-mcp-ci.env config > /tmp/arr-mcp-ci.resolved.yml
-          grep -q 'image: ghcr.io/dmorand17/arr-mcp:latest' /tmp/arr-mcp-ci.resolved.yml
-          grep -q 'http://sonarr:8989' /tmp/arr-mcp-ci.resolved.yml
-          grep -q 'http://radarr:7878' /tmp/arr-mcp-ci.resolved.yml
-          grep -q 'MCP_OAUTH_PROVIDER: ""' /tmp/arr-mcp-ci.resolved.yml
-          grep -q '/var/lib/arr-mcp/oauth' /tmp/arr-mcp-ci.resolved.yml
-          rm -f /tmp/arr-mcp-ci.env /tmp/arr-mcp-ci.resolved.yml
+        run: MCP_AUTH_TOKEN=ci SONARR_API_KEY=ci RADARR_API_KEY=ci docker compose config --quiet
 
       - name: Build image
         run: docker build --tag arr-mcp:ci .

@@ -2,6 +2,18 @@ from arr_mcp.auth import EnvBearerAuth, build_auth
 from arr_mcp.config import ConfigError, load_settings, normalize_base_url, normalize_http_path
 from tests.helpers import SONARR_KEY, TOKEN
 
+OAUTH_ENV_NAMES = (
+    "MCP_OAUTH_PROVIDER",
+    "MCP_PUBLIC_URL",
+    "MCP_JWT_SIGNING_KEY",
+    "MCP_GITHUB_CLIENT_ID",
+    "MCP_GITHUB_CLIENT_SECRET",
+    "MCP_GITHUB_ALLOWLIST",
+    "MCP_GOOGLE_CLIENT_ID",
+    "MCP_GOOGLE_CLIENT_SECRET",
+    "MCP_GOOGLE_ALLOWLIST",
+)
+
 
 def _base(monkeypatch) -> None:
     for name in (
@@ -15,16 +27,8 @@ def _base(monkeypatch) -> None:
         "RADARR_URL",
         "RADARR_API_KEY",
         "ARR_HTTP_TIMEOUT",
-        "MCP_OAUTH_PROVIDER",
-        "MCP_PUBLIC_URL",
-        "MCP_JWT_SIGNING_KEY",
         "MCP_OAUTH_STORAGE",
-        "MCP_GITHUB_CLIENT_ID",
-        "MCP_GITHUB_CLIENT_SECRET",
-        "MCP_GITHUB_ALLOWLIST",
-        "MCP_GOOGLE_CLIENT_ID",
-        "MCP_GOOGLE_CLIENT_SECRET",
-        "MCP_GOOGLE_ALLOWLIST",
+        *OAUTH_ENV_NAMES,
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -184,17 +188,7 @@ def test_empty_oauth_provider_leaves_oauth_off(monkeypatch):
     monkeypatch.setenv("MCP_AUTH_TOKEN", TOKEN)
     monkeypatch.setenv("SONARR_URL", "http://sonarr.test")
     monkeypatch.setenv("SONARR_API_KEY", SONARR_KEY)
-    for name in (
-        "MCP_OAUTH_PROVIDER",
-        "MCP_PUBLIC_URL",
-        "MCP_JWT_SIGNING_KEY",
-        "MCP_GITHUB_CLIENT_ID",
-        "MCP_GITHUB_CLIENT_SECRET",
-        "MCP_GITHUB_ALLOWLIST",
-        "MCP_GOOGLE_CLIENT_ID",
-        "MCP_GOOGLE_CLIENT_SECRET",
-        "MCP_GOOGLE_ALLOWLIST",
-    ):
+    for name in OAUTH_ENV_NAMES:
         monkeypatch.setenv(name, "  ")
     settings = load_settings()
     assert settings.oauth_provider is None
