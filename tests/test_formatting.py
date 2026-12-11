@@ -6,9 +6,11 @@ from fastmcp.exceptions import ToolError
 from arr_mcp.formatting import (
     choose_profile,
     choose_root,
+    movie_card,
     queue_card,
     series_card,
     series_lookup_card,
+    table_rows,
 )
 
 
@@ -85,3 +87,36 @@ def test_cards_stay_compact_and_skip_indexer():
     assert "DO-NOT-LEAK-INDEXER" not in json.dumps(queue)
     assert queue["episode"] == "S01E01"
     assert queue["progressPercent"] == 75.0
+
+
+def test_table_rows_give_every_row_the_same_columns_in_order():
+    rows = table_rows(
+        [
+            {"title": "Heat", "year": 1995, "id": 1},
+            {"title": "Alien", "quality": "Bluray-1080p", "id": 2},
+            {"title": "Up", "year": 2009, "sizeGiB": 1.5, "id": 3},
+        ]
+    )
+    assert [list(row) for row in rows] == [["title", "year", "quality", "sizeGiB", "id"]] * 3
+    assert rows[0]["quality"] is None
+    assert rows[1]["year"] is None
+    assert rows[2]["sizeGiB"] == 1.5
+    assert table_rows([]) == []
+
+
+def test_movie_rows_lead_with_the_title_and_end_with_ids():
+    card = movie_card(
+        {
+            "id": 3,
+            "title": "The Matrix",
+            "year": 1999,
+            "tmdbId": 603,
+            "hasFile": True,
+            "sizeOnDisk": 2 * 1024**3,
+            "movieFile": {"quality": {"quality": {"name": "Bluray-1080p"}}},
+        }
+    )
+    keys = list(card)
+    assert keys[:2] == ["title", "year"]
+    assert keys[-2:] == ["id", "tmdbId"]
+    assert card["sizeGiB"] == 2.0
