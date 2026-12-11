@@ -49,9 +49,9 @@ Clients connect to `https://mcp.example.com` with `Authorization: Bearer <MCP_AU
 
 ## 🛠️ Tools
 
-Write tools add a title or queue a search. Everything else is read-only. There are no delete, settings, or indexer tools. If only one app is configured, only its tools are registered.
+Write tools add a title, queue a search, turn monitoring on or off, or replace one stuck download (remove it from the queue and download client, blocklist the release, search again). Everything else is read-only. No tool deletes titles or files from the library, and there are no settings or indexer tools. If only one app is configured, only its tools are registered.
 
-When adding, a single quality profile or root folder is used as-is. Otherwise the server picks a profile named like `HD-1080p` or `Any`, and the root folder with the most free space. Adding does not start a search unless you set `search_for_missing` or `search_for_movie`. Movies are added with minimum availability `released` unless you pass `announced` or `inCinemas`.
+When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFAULT_ROOT_FOLDER` are used if set. Otherwise a single quality profile or root folder is used as-is, and otherwise the server picks a profile named like `HD-1080p` or `Any`, and the root folder with the most free space. Adding does not start a search unless you set `search_for_missing` or `search_for_movie`. Movies are added with minimum availability `released` unless you pass `announced` or `inCinemas`.
 
 | Sonarr | Radarr | Access | What it does |
 | --- | --- | --- | --- |
@@ -63,8 +63,16 @@ When adding, a single quality profile or root folder is used as-is. Otherwise th
 | `sonarr_queue` | `radarr_queue` | Read | Download queue |
 | `sonarr_missing` | `radarr_missing` | Read | Wanted items with no file |
 | `sonarr_calendar` | `radarr_calendar` | Read | Upcoming releases, default next 7 days |
+| `sonarr_history` | `radarr_history` | Read | Episodes or movies imported in a window, default last 24 hours |
+| `sonarr_disk_space` | `radarr_disk_space` | Read | Free and total space per root folder, with a low-space flag |
+| `sonarr_stuck_downloads` | `radarr_stuck_downloads` | Read | Queue items with a warning, import error or failure |
+| `sonarr_cutoff_unmet` | `radarr_cutoff_unmet` | Read | Titles with a file below the profile's cutoff |
+| `sonarr_series_detail` | | Read | One show's seasons, counts and missing episodes, by name or id |
 | `sonarr_add_series` | `radarr_add_movie` | **Write** | Add by `tvdb_id` / `tmdb_id` or `imdb_id` |
 | `sonarr_search` | `radarr_search` | **Write** | Queue a series/episode or movie search |
+| `sonarr_search_missing` | | **Write** | Search the missing episodes of one show, by name |
+| `sonarr_blocklist_and_search` | `radarr_blocklist_and_search` | **Write** | Remove one stuck download, blocklist it, search again |
+| `sonarr_set_monitored` | `radarr_set_monitored` | **Write** | Turn monitoring on or off for a series, a season or a movie |
 
 ## 🔌 Clients
 
@@ -132,6 +140,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://mcp.example.com \
 | --- | --- | --- |
 | `SONARR_URL` / `RADARR_URL` | With that app | Base URL. A `/api/v3` suffix is stripped. |
 | `SONARR_API_KEY` / `RADARR_API_KEY` | With that app | Sent as `X-Api-Key`. |
+| `SONARR_DEFAULT_QUALITY_PROFILE` / `RADARR_DEFAULT_QUALITY_PROFILE` | No | Profile name or id used when an add names none. Must exist on the server. |
+| `SONARR_DEFAULT_ROOT_FOLDER` / `RADARR_DEFAULT_ROOT_FOLDER` | No | Root folder path used when an add names none. Must exist on the server. |
 | `MCP_TRANSPORT` | No | `stdio` (default) or `http`. |
 | `MCP_HOST` / `MCP_PORT` | No | Default `0.0.0.0` / `8000`. |
 | `MCP_HTTP_PATH` | No | Default `/`. |

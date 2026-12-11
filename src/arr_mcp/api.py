@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import timezone
 from typing import Any
 
 from fastmcp.exceptions import ToolError
@@ -9,11 +11,16 @@ from fastmcp.exceptions import ToolError
 from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
     as_dicts,
+    disk_card,
+    history_moment,
+    history_window,
+    is_stuck,
     page_records,
     profile_card,
     queue_card,
     root_card,
     status_card,
+    stuck_card,
 )
 
 READ = {
@@ -75,3 +82,119 @@ async def download_queue(
     payload = await client.get("/queue", params=params)
     records, paging = page_records(payload)
     return {**paging, "records": [queue_card(record, parent_key=parent_key) for record in records]}
+
+
+# downloadFolderImported is 3 in both Radarr's and Sonarr's history event enums.
+_IMPORTED_EVENT = 3
+
+
+async def import_history(
+    client: ArrClient,
+    *,
+    since: str | None,
+    until: str | None,
+    hours: int | None,
+    utc_offset: str | None,
+    limit: int,
+    include_params: dict[str, Any],
+    card: Callable[[dict[str, Any], timezone], dict[str, Any]],
+) -> dict[str, Any]:
+    """Files imported from the download client in a window, newest first."""
+    start, end, zone = history_window(since, until, hours, utc_offset)
+    payload = await client.get(
+        "/history/since",
+        params={
+            "date": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "eventType": _IMPORTED_EVENT,
+            **include_params,
+        },
+    )
+    records = as_dicts(payload, "History")
+    picked: list[tuple[Any, dict[str, Any]]] = []
+    for record in records:
+        if str(record.get("eventType") or "").casefold() != "downloadfolderimported":
+            continue
+        moment = history_moment(record.get("date"))
+        if moment is not None and not (start <= moment < end):
+            continue
+        picked.append((moment, record))
+    picked.sort(key=lambda pair: pair[0].timestamp() if pair[0] else 0, reverse=True)
+    page = picked[:limit]
+    return {
+        "since": start.astimezone(zone).isoformat(),
+        "until": end.astimezone(zone).isoformat(),
+        "count": len(picked),
+        "returned": len(page),
+        "truncated": len(page) < len(picked),
+        "imports": [card(record, zone) for _, record in page],
+    }
+
+
+async def disk_space(client: ArrClient) -> dict[str, Any]:
+    """Free space for each root folder, matched to the disk it sits on."""
+    folders = as_dicts(await client.get("/rootfolder"), "Root folders")
+    try:
+        disks = as_dicts(await client.get("/diskspace"), "Disk space")
+        disk_error = None
+    except ToolError as exc:
+        disks, disk_error = [], str(exc)
+    cards = [disk_card(folder, disks) for folder in folders if folder.get("path")]
+    result: dict[str, Any] = {
+        "rootFolders": cards,
+        "anyLow": any(card.get("low") for card in cards),
+        "lowMeans": "under 50 GiB or under 10% free",
+    }
+    if disk_error:
+        result["diskSpaceError"] = disk_error
+    return result
+
+
+async def queue_details(client: ArrClient, include_params: dict[str, Any]) -> list[dict[str, Any]]:
+    return as_dicts(await client.get("/queue/details", params=include_params), "Queue")
+
+
+def stuck_downloads(records: list[dict[str, Any]], *, parent_key: str) -> dict[str, Any]:
+    """Queue items with a warning or import error, one card per download."""
+    cards: list[dict[str, Any]] = []
+    by_download: dict[str, dict[str, Any]] = {}
+    for record in records:
+        if not is_stuck(record):
+            continue
+        card = stuck_card(record, parent_key=parent_key)
+        key = str(record.get("downloadId") or "")
+        if key and key in by_download:
+            existing = by_download[key]
+            episode = card.get("episode")
+            if episode:
+                existing.setdefault("episodes", [existing.pop("episode", None)])
+                existing["episodes"] = [code for code in existing["episodes"] if code]
+                existing["episodes"].append(episode)
+                existing.pop("episodeId", None)
+                existing.pop("episodeTitle", None)
+            continue
+        if key:
+            by_download[key] = card
+        cards.append(card)
+    total = sum(1 for record in records if record)
+    return {"queueTotal": total, "stuck": len(cards), "downloads": cards}
+
+
+def find_queue_item(records: list[dict[str, Any]], queue_id: int, app: str) -> dict[str, Any]:
+    for record in records:
+        if record.get("id") == queue_id:
+            return record
+    raise ToolError(
+        f"Queue item {queue_id} is not in the {app} queue. Check the stuck downloads list."
+    )
+
+
+async def remove_and_blocklist(client: ArrClient, record: dict[str, Any], force: bool) -> None:
+    if not force and not is_stuck(record):
+        raise ToolError(
+            f"Queue item {record.get('id')} has no warning or import error. "
+            "Pass force=true to replace a healthy download anyway."
+        )
+    await client.delete(
+        f"/queue/{record['id']}",
+        params={"removeFromClient": True, "blocklist": True, "skipRedownload": True},
+    )

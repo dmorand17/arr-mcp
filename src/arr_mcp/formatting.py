@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 
 from fastmcp.exceptions import ToolError
@@ -82,6 +82,140 @@ def calendar_range(
     return start_day.isoformat(), end_day.isoformat()
 
 
+def _parse_offset(text: str | None) -> timezone:
+    if text is None or not text.strip():
+        return UTC
+    cleaned = text.strip().upper()
+    if cleaned in {"Z", "UTC"}:
+        return UTC
+    try:
+        parsed = datetime.fromisoformat(f"2000-01-01T00:00:00{cleaned}")
+    except ValueError:
+        raise ToolError("utc_offset must look like -05:00 or +01:00") from None
+    if parsed.tzinfo is None:
+        raise ToolError("utc_offset must look like -05:00 or +01:00")
+    return timezone(parsed.utcoffset() or timedelta(0))
+
+
+def _parse_moment(text: str, zone: timezone, *, end_of_day: bool) -> datetime:
+    cleaned = text.strip()
+    try:
+        if len(cleaned) == 10:
+            day = date.fromisoformat(cleaned)
+            moment = datetime(day.year, day.month, day.day, tzinfo=zone)
+            return moment + timedelta(days=1) if end_of_day else moment
+        moment = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+    except ValueError:
+        raise ToolError("since and until must be YYYY-MM-DD or an ISO 8601 date-time") from None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=zone)
+
+
+def history_window(
+    since: str | None,
+    until: str | None,
+    hours: int | None,
+    utc_offset: str | None,
+) -> tuple[datetime, datetime, timezone]:
+    """Return the UTC start and end of a history window, plus the zone to report in.
+
+    A bare date in since covers that whole day at utc_offset; a bare date in
+    until runs to the end of that day. With no since, look back `hours`.
+    """
+    zone = _parse_offset(utc_offset)
+    now = datetime.now(UTC)
+    if since and since.strip():
+        start = _parse_moment(since, zone, end_of_day=False)
+        if until and until.strip():
+            end = _parse_moment(until, zone, end_of_day=True)
+        elif len(since.strip()) == 10:
+            end = start + timedelta(days=1)
+        else:
+            end = now
+    else:
+        if until and until.strip():
+            raise ToolError("Pass since along with until")
+        span = clamp_int(hours, default=24, upper=24 * 31, label="hours")
+        end = now
+        start = now - timedelta(hours=span)
+    start, end = start.astimezone(UTC), end.astimezone(UTC)
+    if end <= start:
+        raise ToolError("until is not after since")
+    if end - start > timedelta(days=31):
+        raise ToolError("The window can be at most 31 days")
+    return start, end, zone
+
+
+def history_moment(text: Any) -> datetime | None:
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _data_value(record: dict[str, Any], key: str) -> Any:
+    data = record.get("data")
+    if not isinstance(data, dict):
+        return None
+    wanted = key.casefold()
+    for name, value in data.items():
+        if str(name).casefold() == wanted:
+            return value
+    return None
+
+
+def _data_int(record: dict[str, Any], key: str) -> int | None:
+    value = _data_value(record, key)
+    try:
+        number = int(str(value))
+    except TypeError, ValueError:
+        return None
+    return number if number > 0 else None
+
+
+def _import_base(record: dict[str, Any], zone: timezone) -> dict[str, Any]:
+    moment = history_moment(record.get("date"))
+    client_name = _data_value(record, "downloadClientName") or _data_value(record, "downloadClient")
+    return {
+        "importedAt": moment.astimezone(zone).isoformat() if moment else record.get("date"),
+        "quality": quality_name(record),
+        "sizeGiB": gib(_data_int(record, "size")),
+        "release": record.get("sourceTitle"),
+        "releaseGroup": _data_value(record, "releaseGroup") or None,
+        "downloadClient": client_name or None,
+    }
+
+
+def movie_import_card(record: dict[str, Any], zone: timezone) -> dict[str, Any]:
+    movie = record.get("movie") if isinstance(record.get("movie"), dict) else {}
+    return drop_none(
+        {
+            "movieId": record.get("movieId") or movie.get("id"),
+            "title": movie.get("title"),
+            "year": movie.get("year"),
+            "tmdbId": movie.get("tmdbId"),
+            **_import_base(record, zone),
+        }
+    )
+
+
+def episode_import_card(record: dict[str, Any], zone: timezone) -> dict[str, Any]:
+    series = record.get("series") if isinstance(record.get("series"), dict) else {}
+    episode = record.get("episode") if isinstance(record.get("episode"), dict) else {}
+    return drop_none(
+        {
+            "seriesId": record.get("seriesId") or series.get("id"),
+            "series": series.get("title"),
+            "episodeId": record.get("episodeId") or episode.get("id"),
+            "episode": episode_code(episode.get("seasonNumber"), episode.get("episodeNumber")),
+            "episodeTitle": episode.get("title"),
+            **_import_base(record, zone),
+        }
+    )
+
+
 def matches(
     item: dict[str, Any],
     query: str | None,
@@ -114,7 +248,12 @@ def page_records(payload: Any) -> tuple[list[dict[str, Any]], dict[str, int]]:
     }
 
 
-def choose_profile(profiles: list[dict[str, Any]], requested_id: int | None) -> dict[str, Any]:
+def choose_profile(
+    profiles: list[dict[str, Any]],
+    requested_id: int | None,
+    configured: str | None = None,
+    setting: str = "DEFAULT_QUALITY_PROFILE",
+) -> dict[str, Any]:
     if not profiles:
         raise ToolError("No quality profiles are configured")
     if requested_id is not None:
@@ -123,6 +262,19 @@ def choose_profile(profiles: list[dict[str, Any]], requested_id: int | None) -> 
                 return profile
         options = ", ".join(f"{profile.get('id')}={profile.get('name')}" for profile in profiles)
         raise ToolError(f"Quality profile {requested_id} was not found. Available: {options}")
+    if configured:
+        wanted = configured.strip().casefold()
+        for profile in profiles:
+            if (
+                str(profile.get("id")) == wanted
+                or str(profile.get("name") or "").strip().casefold() == wanted
+            ):
+                return profile
+        options = ", ".join(f"{profile.get('id')}={profile.get('name')}" for profile in profiles)
+        raise ToolError(
+            f"{setting} does not match any quality profile on the server. "
+            f"Fix the setting or pass quality_profile_id. Available: {options}"
+        )
     if len(profiles) == 1:
         return profiles[0]
     by_name = {str(profile.get("name") or "").strip().casefold(): profile for profile in profiles}
@@ -139,10 +291,25 @@ def choose_profile(profiles: list[dict[str, Any]], requested_id: int | None) -> 
     )
 
 
-def choose_root(folders: list[dict[str, Any]], requested_path: str | None) -> dict[str, Any]:
+def choose_root(
+    folders: list[dict[str, Any]],
+    requested_path: str | None,
+    configured: str | None = None,
+    setting: str = "DEFAULT_ROOT_FOLDER",
+) -> dict[str, Any]:
     usable = [folder for folder in folders if folder.get("path")]
     if not usable:
         raise ToolError("No root folders are configured")
+    if not requested_path and configured:
+        wanted = configured.strip().rstrip("/")
+        for folder in usable:
+            if str(folder["path"]).rstrip("/") == wanted:
+                return folder
+        options = ", ".join(str(folder["path"]) for folder in usable)
+        raise ToolError(
+            f"{setting} does not match any root folder on the server. "
+            f"Fix the setting or pass root_folder_path. Available: {options}"
+        )
     if requested_path:
         wanted = requested_path.rstrip("/")
         for folder in usable:
@@ -372,3 +539,97 @@ def command_card(payload: dict[str, Any] | None, **extra: Any) -> dict[str, Any]
             **extra,
         }
     )
+
+
+_STUCK_STATES = {"importblocked", "importfailed", "failedpending", "failed"}
+_STUCK_STATUS = {"warning", "error"}
+
+
+def is_stuck(record: dict[str, Any]) -> bool:
+    tracked = str(record.get("trackedDownloadStatus") or "").casefold()
+    state = str(record.get("trackedDownloadState") or "").casefold()
+    status = str(record.get("status") or "").casefold()
+    return tracked in _STUCK_STATUS or state in _STUCK_STATES or status in {"warning", "failed"}
+
+
+def queue_messages(record: dict[str, Any], limit: int = 5) -> list[str]:
+    lines: list[str] = []
+    error = record.get("errorMessage")
+    if error:
+        lines.append(truncate(str(error), 200) or "")
+    for item in record.get("statusMessages") or []:
+        if not isinstance(item, dict):
+            continue
+        for message in item.get("messages") or []:
+            text = truncate(str(message), 200)
+            if text and text not in lines:
+                lines.append(text)
+    return lines[:limit]
+
+
+def stuck_card(record: dict[str, Any], *, parent_key: str) -> dict[str, Any]:
+    card = queue_card(record, parent_key=parent_key)
+    card["queueId"] = card.pop("id", None)
+    card["state"] = record.get("trackedDownloadState")
+    card["messages"] = queue_messages(record)
+    return drop_none(card)
+
+
+def disk_card(folder: dict[str, Any], disks: list[dict[str, Any]]) -> dict[str, Any]:
+    path = str(folder.get("path") or "")
+    best: dict[str, Any] | None = None
+    for disk in disks:
+        mount = str(disk.get("path") or "")
+        if not mount:
+            continue
+        prefix = mount if mount.endswith("/") else f"{mount}/"
+        if (path == mount or path.startswith(prefix)) and (
+            best is None or len(mount) > len(str(best.get("path") or ""))
+        ):
+            best = disk
+    free = folder.get("freeSpace")
+    if free is None and best is not None:
+        free = best.get("freeSpace")
+    total = best.get("totalSpace") if best else None
+    percent = None
+    if isinstance(free, int | float) and isinstance(total, int | float) and total > 0:
+        percent = round(100 * free / total, 1)
+    low = None
+    if isinstance(free, int | float):
+        low = free < 50 * 1024**3 or (percent is not None and percent < 10)
+    return drop_none(
+        {
+            "path": path or None,
+            "accessible": folder.get("accessible"),
+            "disk": best.get("path") if best else None,
+            "freeGiB": gib(free),
+            "totalGiB": gib(total),
+            "percentFree": percent,
+            "low": low,
+        }
+    )
+
+
+def season_card(season: dict[str, Any], missing: list[str]) -> dict[str, Any]:
+    stats = season.get("statistics") if isinstance(season.get("statistics"), dict) else {}
+    return drop_none(
+        {
+            "seasonNumber": season.get("seasonNumber"),
+            "monitored": season.get("monitored"),
+            "episodeFileCount": stats.get("episodeFileCount"),
+            "episodeCount": stats.get("episodeCount"),
+            "totalEpisodeCount": stats.get("totalEpisodeCount"),
+            "sizeGiB": gib(stats.get("sizeOnDisk")),
+            "missingCount": len(missing),
+            "missing": missing or None,
+        }
+    )
+
+
+def cutoff_episode(episode: dict[str, Any]) -> dict[str, Any]:
+    card = missing_episode(episode)
+    episode_file = (
+        episode.get("episodeFile") if isinstance(episode.get("episodeFile"), dict) else None
+    )
+    card["quality"] = quality_name(episode_file)
+    return drop_none(card)

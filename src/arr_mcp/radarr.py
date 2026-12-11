@@ -7,7 +7,20 @@ from typing import Any
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from arr_mcp.api import READ, WRITE, download_queue, quality_profiles, root_folders, system_status
+from arr_mcp.api import (
+    READ,
+    WRITE,
+    disk_space,
+    download_queue,
+    find_queue_item,
+    import_history,
+    quality_profiles,
+    queue_details,
+    remove_and_blocklist,
+    root_folders,
+    stuck_downloads,
+    system_status,
+)
 from arr_mcp.auth.identity import log_write
 from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
@@ -17,9 +30,11 @@ from arr_mcp.formatting import (
     choose_root,
     clamp_int,
     command_card,
+    drop_none,
     library_id,
     matches,
     movie_card,
+    movie_import_card,
     movie_lookup_card,
     movie_release,
     page_records,
@@ -50,7 +65,13 @@ def _search_term(term: str) -> str:
     return cleaned
 
 
-def register_radarr(mcp: FastMCP, client: ArrClient) -> None:
+def register_radarr(
+    mcp: FastMCP,
+    client: ArrClient,
+    *,
+    default_profile: str | None = None,
+    default_root: str | None = None,
+) -> None:
     @mcp.tool(annotations=READ)
     async def radarr_status() -> dict[str, Any]:
         """Read-only. Radarr version plus current health checks."""
@@ -160,6 +181,135 @@ def register_radarr(mcp: FastMCP, client: ArrClient) -> None:
             "movies": [movie_release(item) for item in movies],
         }
 
+    @mcp.tool(annotations=READ)
+    async def radarr_history(
+        since: str | None = None,
+        until: str | None = None,
+        hours: int | None = None,
+        utc_offset: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Read-only. Movies Radarr imported from the download client, newest first.
+
+        Answers "what came in today": pass today's date as since and the
+        user's utc_offset. With no since, covers the last 24 hours. Each item
+        has the import time, quality, size and release name. Windows are at
+        most 31 days.
+
+        Args:
+            since: Start, YYYY-MM-DD or an ISO 8601 date-time. A bare date
+                covers that whole day.
+            until: Optional end, same formats. A bare date runs to the end of that day.
+            hours: With no since, look back this many hours. Default 24, at most 744.
+            utc_offset: Offset for bare dates, naive times and the reported
+                times, such as -05:00. Default UTC.
+            limit: Most imports to return, newest first. Default 50, at most 200.
+        """
+        return await import_history(
+            client,
+            since=since,
+            until=until,
+            hours=hours,
+            utc_offset=utc_offset,
+            limit=clamp_int(limit, default=50, upper=200, label="limit"),
+            include_params={"includeMovie": True},
+            card=movie_import_card,
+        )
+
+    @mcp.tool(annotations=READ)
+    async def radarr_disk_space() -> dict[str, Any]:
+        """Read-only. Free and total space for each Radarr root folder, with a low-space flag."""
+        return await disk_space(client)
+
+    @mcp.tool(annotations=READ)
+    async def radarr_stuck_downloads() -> dict[str, Any]:
+        """Read-only. Radarr queue items stuck on a warning, an import error or a failure.
+
+        Each item has its queueId, state and Radarr's messages. Pass the
+        queueId to radarr_blocklist_and_search to replace a bad release.
+        """
+        records = await queue_details(client, {"includeMovie": True})
+        return stuck_downloads(records, parent_key="movie")
+
+    @mcp.tool(annotations=READ)
+    async def radarr_cutoff_unmet(
+        page: int | None = None, page_size: int | None = None
+    ) -> dict[str, Any]:
+        """Read-only. Monitored movies with a file below their quality profile's cutoff."""
+        payload = await client.get(
+            "/wanted/cutoff",
+            params={
+                "page": clamp_int(page, default=1, upper=1000, label="page"),
+                "pageSize": clamp_int(page_size, default=20, upper=50, label="page_size"),
+                "monitored": True,
+            },
+        )
+        records, paging = page_records(payload)
+        return {**paging, "movies": [movie_card(item) for item in records]}
+
+    @mcp.tool(annotations=WRITE)
+    async def radarr_blocklist_and_search(queue_id: int, force: bool = False) -> dict[str, Any]:
+        """WRITE: replace one stuck Radarr download.
+
+        Removes the item from the queue and from the download client,
+        blocklists that release so it is not grabbed again, then queues a
+        search for the movie. The movie stays in the library. Only items
+        that radarr_stuck_downloads lists are accepted unless force is true.
+
+        Args:
+            queue_id: queueId from radarr_stuck_downloads.
+            force: Replace the download even if it has no warning or error.
+        """
+        log_write("radarr_blocklist_and_search")
+        records = await queue_details(client, {"includeMovie": True})
+        record = find_queue_item(records, queue_id, "Radarr")
+        movie = record.get("movie") if isinstance(record.get("movie"), dict) else {}
+        movie_id = record.get("movieId") or movie.get("id")
+        await remove_and_blocklist(client, record, force)
+        result: dict[str, Any] = {
+            "removed": True,
+            "blocklisted": True,
+            "queueId": queue_id,
+            "release": record.get("title"),
+            "movieId": movie_id,
+            "title": movie.get("title"),
+        }
+        if not movie_id:
+            return {**result, "queued": False, "note": "Radarr did not say which movie this was"}
+        queued = await client.post(
+            "/command", json={"name": "MoviesSearch", "movieIds": [movie_id]}
+        )
+        return {**command_card(queued if isinstance(queued, dict) else {}), **result}
+
+    @mcp.tool(annotations=WRITE)
+    async def radarr_set_monitored(movie_id: int, monitored: bool) -> dict[str, Any]:
+        """WRITE: turn monitoring on or off for one Radarr movie.
+
+        An unmonitored movie drops out of the missing and cutoff lists and is
+        not searched for. Files are not touched.
+
+        Args:
+            movie_id: Radarr movie id from radarr_list_movies.
+            monitored: True to monitor, false to stop.
+        """
+        log_write("radarr_set_monitored")
+        movie = await client.get(f"/movie/{movie_id}")
+        if not isinstance(movie, dict) or library_id(movie) is None:
+            raise ToolError(f"Movie {movie_id} is not in Radarr")
+        was = movie.get("monitored")
+        if was != monitored:
+            await client.put("/movie/editor", json={"movieIds": [movie_id], "monitored": monitored})
+        return drop_none(
+            {
+                "movieId": movie_id,
+                "title": movie.get("title"),
+                "year": movie.get("year"),
+                "monitored": monitored,
+                "was": was,
+                "changed": was != monitored,
+            }
+        )
+
     @mcp.tool(annotations=WRITE)
     async def radarr_add_movie(
         tmdb_id: int | None = None,
@@ -228,8 +378,10 @@ def register_radarr(mcp: FastMCP, client: ArrClient) -> None:
             return already(existing, match)
         profiles = as_dicts(await client.get("/qualityprofile"), "Quality profiles")
         folders = as_dicts(await client.get("/rootfolder"), "Root folders")
-        profile = choose_profile(profiles, quality_profile_id)
-        folder = choose_root(folders, root_folder_path)
+        profile = choose_profile(
+            profiles, quality_profile_id, default_profile, "RADARR_DEFAULT_QUALITY_PROFILE"
+        )
+        folder = choose_root(folders, root_folder_path, default_root, "RADARR_DEFAULT_ROOT_FOLDER")
         body: dict[str, Any] = {
             "title": match.get("title"),
             "tmdbId": resolved_tmdb,
