@@ -172,3 +172,4 @@ async def test_server_instructions_ask_for_tables():
         instructions = client.instructions
     assert "Look up a title before adding it" in instructions
     assert "as a table" in instructions
+    assert "same keys" in instructions

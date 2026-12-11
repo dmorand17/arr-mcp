@@ -310,3 +310,32 @@ async def test_lookup_reads_a_bare_imdb_id_and_keeps_numeric_titles():
             await tool_data(client, "radarr_lookup_movie", {"term": "1917"})
     terms = [call.request.url.params["term"] for call in lookup.calls]
     assert terms == ["imdb:tt0113277", "1917"]
+
+
+async def test_list_movies_rows_share_one_set_of_columns():
+    with respx.mock() as router:
+        router.get(f"{API}/movie").mock(
+            return_value=httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": 3,
+                        "title": "The Matrix",
+                        "year": 1999,
+                        "tmdbId": 603,
+                        "hasFile": True,
+                        "sizeOnDisk": 2 * 1024**3,
+                        "movieFile": {"quality": {"quality": {"name": "Bluray-1080p"}}},
+                    },
+                    {"id": 4, "title": "Heat", "year": 1995, "tmdbId": 949, "hasFile": False},
+                ],
+            )
+        )
+        async with Client(_server()) as client:
+            listed = await tool_data(client, "radarr_list_movies")
+    matrix, heat = listed["movies"]
+    assert list(matrix) == list(heat)
+    assert list(matrix)[0] == "title"
+    assert heat["quality"] is None
+    assert heat["sizeGiB"] is None
+    assert heat["tmdbId"] == 949

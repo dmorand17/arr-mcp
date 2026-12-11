@@ -45,6 +45,28 @@ def drop_none(item: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in item.items() if value is not None}
 
 
+def table_rows(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Give every row in a list the same keys, in the same order.
+
+    Cards drop empty fields, so one movie may have a quality and the next may
+    not. A client laying the list out as a table needs one set of columns, so
+    fill the gaps with None and keep each card's own key order.
+    """
+    order: list[str] = []
+    for card in cards:
+        keys = list(card)
+        for index, key in enumerate(keys):
+            if key in order:
+                continue
+            # Slot a new key in before the next key this card shares with the order.
+            following = next((later for later in keys[index + 1 :] if later in order), None)
+            if following is None:
+                order.append(key)
+            else:
+                order.insert(order.index(following), key)
+    return [{key: card.get(key) for key in order} for card in cards]
+
+
 def as_dicts(payload: Any, label: str) -> list[dict[str, Any]]:
     if not isinstance(payload, list):
         raise ToolError(f"{label} response was not a list")
@@ -182,9 +204,9 @@ def _import_base(record: dict[str, Any], zone: timezone) -> dict[str, Any]:
         "importedAt": moment.astimezone(zone).isoformat() if moment else record.get("date"),
         "quality": quality_name(record),
         "sizeGiB": gib(_data_int(record, "size")),
-        "release": record.get("sourceTitle"),
         "releaseGroup": _data_value(record, "releaseGroup") or None,
         "downloadClient": client_name or None,
+        "release": record.get("sourceTitle"),
     }
 
 
@@ -192,11 +214,11 @@ def movie_import_card(record: dict[str, Any], zone: timezone) -> dict[str, Any]:
     movie = record.get("movie") if isinstance(record.get("movie"), dict) else {}
     return drop_none(
         {
-            "movieId": record.get("movieId") or movie.get("id"),
             "title": movie.get("title"),
             "year": movie.get("year"),
-            "tmdbId": movie.get("tmdbId"),
             **_import_base(record, zone),
+            "movieId": record.get("movieId") or movie.get("id"),
+            "tmdbId": movie.get("tmdbId"),
         }
     )
 
@@ -206,12 +228,12 @@ def episode_import_card(record: dict[str, Any], zone: timezone) -> dict[str, Any
     episode = record.get("episode") if isinstance(record.get("episode"), dict) else {}
     return drop_none(
         {
-            "seriesId": record.get("seriesId") or series.get("id"),
             "series": series.get("title"),
-            "episodeId": record.get("episodeId") or episode.get("id"),
             "episode": episode_code(episode.get("seasonNumber"), episode.get("episodeNumber")),
             "episodeTitle": episode.get("title"),
             **_import_base(record, zone),
+            "seriesId": record.get("seriesId") or series.get("id"),
+            "episodeId": record.get("episodeId") or episode.get("id"),
         }
     )
 
@@ -325,16 +347,16 @@ def choose_root(
 
 
 def profile_card(profile: dict[str, Any]) -> dict[str, Any]:
-    return {"id": profile.get("id"), "name": profile.get("name")}
+    return {"name": profile.get("name"), "id": profile.get("id")}
 
 
 def root_card(folder: dict[str, Any]) -> dict[str, Any]:
     return drop_none(
         {
-            "id": folder.get("id"),
             "path": folder.get("path"),
             "accessible": folder.get("accessible"),
             "freeSpaceGiB": gib(folder.get("freeSpace")),
+            "id": folder.get("id"),
         }
     )
 
@@ -356,18 +378,19 @@ def series_card(series: dict[str, Any]) -> dict[str, Any]:
     stats = series.get("statistics") or {}
     return drop_none(
         {
-            "id": series.get("id"),
             "title": series.get("title"),
             "year": series.get("year"),
-            "tvdbId": series.get("tvdbId"),
             "status": series.get("status"),
-            "monitored": series.get("monitored"),
             "network": series.get("network"),
+            "monitored": series.get("monitored"),
             "episodeFileCount": stats.get("episodeFileCount"),
             "episodeCount": stats.get("episodeCount"),
             "percentOfEpisodes": stats.get("percentOfEpisodes"),
-            "path": series.get("path"),
+            "sizeGiB": gib(stats.get("sizeOnDisk")),
             "qualityProfileId": series.get("qualityProfileId"),
+            "path": series.get("path"),
+            "id": series.get("id"),
+            "tvdbId": series.get("tvdbId"),
         }
     )
 
@@ -379,12 +402,12 @@ def series_lookup_card(series: dict[str, Any]) -> dict[str, Any]:
         {
             "title": series.get("title"),
             "year": series.get("year"),
-            "tvdbId": series.get("tvdbId"),
             "status": series.get("status"),
             "network": series.get("network"),
             "seasonCount": len(seasons) if isinstance(seasons, list) else None,
-            "overview": truncate(series.get("overview")),
             "inLibrary": existing is not None,
+            "overview": truncate(series.get("overview")),
+            "tvdbId": series.get("tvdbId"),
             "seriesId": existing,
         }
     )
@@ -394,17 +417,17 @@ def movie_card(movie: dict[str, Any]) -> dict[str, Any]:
     movie_file = movie.get("movieFile") if isinstance(movie.get("movieFile"), dict) else None
     return drop_none(
         {
-            "id": movie.get("id"),
             "title": movie.get("title"),
             "year": movie.get("year"),
-            "tmdbId": movie.get("tmdbId"),
             "status": movie.get("status"),
             "monitored": movie.get("monitored"),
             "hasFile": movie.get("hasFile"),
             "quality": quality_name(movie_file),
             "sizeGiB": gib(movie.get("sizeOnDisk")),
-            "path": movie.get("path"),
             "qualityProfileId": movie.get("qualityProfileId"),
+            "path": movie.get("path"),
+            "id": movie.get("id"),
+            "tmdbId": movie.get("tmdbId"),
         }
     )
 
@@ -415,12 +438,12 @@ def movie_lookup_card(movie: dict[str, Any]) -> dict[str, Any]:
         {
             "title": movie.get("title"),
             "year": movie.get("year"),
-            "tmdbId": movie.get("tmdbId"),
-            "imdbId": movie.get("imdbId"),
             "status": movie.get("status"),
             "studio": movie.get("studio"),
-            "overview": truncate(movie.get("overview")),
             "inLibrary": existing is not None,
+            "overview": truncate(movie.get("overview")),
+            "tmdbId": movie.get("tmdbId"),
+            "imdbId": movie.get("imdbId"),
             "movieId": existing,
         }
     )
@@ -434,67 +457,69 @@ def queue_card(record: dict[str, Any], *, parent_key: str) -> dict[str, Any]:
         progress = round(100 * (size - left) / size, 1)
     parent = record.get(parent_key) if isinstance(record.get(parent_key), dict) else {}
     episode = record.get("episode") if isinstance(record.get("episode"), dict) else None
-    item: dict[str, Any] = {
-        "id": record.get("id"),
-        "title": (parent or {}).get("title"),
-        "release": record.get("title"),
-        "quality": quality_name(record),
-        "status": record.get("status"),
-        "trackedStatus": record.get("trackedDownloadStatus"),
-        "protocol": record.get("protocol"),
-        "downloadClient": record.get("downloadClient"),
-        "progressPercent": progress,
-        "sizeLeftGiB": gib(left) if left is not None else None,
-        "timeLeft": record.get("timeleft"),
-    }
+    item: dict[str, Any] = {"title": (parent or {}).get("title")}
+    if parent_key == "series" and episode:
+        item["episode"] = episode_code(episode.get("seasonNumber"), episode.get("episodeNumber"))
+        item["episodeTitle"] = episode.get("title")
+    item.update(
+        {
+            "quality": quality_name(record),
+            "status": record.get("status"),
+            "trackedStatus": record.get("trackedDownloadStatus"),
+            "progressPercent": progress,
+            "sizeLeftGiB": gib(left) if left is not None else None,
+            "timeLeft": record.get("timeleft"),
+            "downloadClient": record.get("downloadClient"),
+            "protocol": record.get("protocol"),
+            "release": record.get("title"),
+            "id": record.get("id"),
+        }
+    )
     if parent_key == "series":
         item["seriesId"] = record.get("seriesId") or (parent or {}).get("id")
         if episode:
             item["episodeId"] = record.get("episodeId") or episode.get("id")
-            item["episode"] = episode_code(
-                episode.get("seasonNumber"), episode.get("episodeNumber")
-            )
-            item["episodeTitle"] = episode.get("title")
     else:
         item["movieId"] = record.get("movieId") or (parent or {}).get("id")
     return drop_none(item)
 
 
-def missing_episode(episode: dict[str, Any]) -> dict[str, Any]:
+def missing_episode(episode: dict[str, Any], **columns: Any) -> dict[str, Any]:
+    """One episode row. Extra columns go after the air date, before the ids."""
     series = episode.get("series") if isinstance(episode.get("series"), dict) else {}
     return drop_none(
         {
-            "id": episode.get("id"),
-            "seriesId": episode.get("seriesId") or series.get("id"),
             "series": series.get("title"),
             "episode": episode_code(episode.get("seasonNumber"), episode.get("episodeNumber")),
             "title": episode.get("title"),
             "airDate": episode.get("airDate") or episode.get("airDateUtc"),
+            **columns,
+            "id": episode.get("id"),
+            "seriesId": episode.get("seriesId") or series.get("id"),
         }
     )
 
 
 def calendar_episode(episode: dict[str, Any]) -> dict[str, Any]:
-    card = missing_episode(episode)
-    card["hasFile"] = episode.get("hasFile")
-    card["monitored"] = episode.get("monitored")
-    return drop_none(card)
+    return missing_episode(
+        episode, hasFile=episode.get("hasFile"), monitored=episode.get("monitored")
+    )
 
 
 def movie_release(movie: dict[str, Any]) -> dict[str, Any]:
     return drop_none(
         {
-            "id": movie.get("id"),
             "title": movie.get("title"),
             "year": movie.get("year"),
-            "tmdbId": movie.get("tmdbId"),
             "status": movie.get("status"),
-            "hasFile": movie.get("hasFile"),
             "monitored": movie.get("monitored"),
+            "hasFile": movie.get("hasFile"),
             "isAvailable": movie.get("isAvailable"),
             "inCinemas": movie.get("inCinemas"),
             "digitalRelease": movie.get("digitalRelease"),
             "physicalRelease": movie.get("physicalRelease"),
+            "id": movie.get("id"),
+            "tmdbId": movie.get("tmdbId"),
         }
     )
 
@@ -627,9 +652,7 @@ def season_card(season: dict[str, Any], missing: list[str]) -> dict[str, Any]:
 
 
 def cutoff_episode(episode: dict[str, Any]) -> dict[str, Any]:
-    card = missing_episode(episode)
     episode_file = (
         episode.get("episodeFile") if isinstance(episode.get("episodeFile"), dict) else None
     )
-    card["quality"] = quality_name(episode_file)
-    return drop_none(card)
+    return missing_episode(episode, quality=quality_name(episode_file))

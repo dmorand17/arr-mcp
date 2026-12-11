@@ -23,6 +23,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - GitHub Actions pinned to commit SHAs.
+- List results (movies, series, episodes, lookups, queue, history, missing, calendar, cutoff, stuck downloads, seasons, quality profiles, root folders, disk space) give every row the same keys, with `null` for an empty field, so a client can lay them out as a table.
+- Rows lead with the title and the fields a person reads, and put ids and paths last.
+- `sonarr_list_series` and `sonarr_series_detail` report the series size on disk as `sizeGiB`.
+- The server instructions say which results to show as a table, which columns to lead with, and to leave ids, paths and overviews out unless needed.
 
 ### Fixed
 - `radarr_add_movie` sends `minimumAvailability`. Radarr treated a missing value as TBA, so a new movie counted as available at once.

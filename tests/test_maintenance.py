@@ -250,7 +250,16 @@ async def test_series_detail_by_name_or_id():
     assert by_name["title"] == "The Wire"
     assert by_name["missingCount"] == 1
     assert by_name["seasons"] == [
-        {"seasonNumber": 0, "monitored": False, "episodeCount": 0, "missingCount": 0},
+        {
+            "seasonNumber": 0,
+            "monitored": False,
+            "episodeFileCount": None,
+            "episodeCount": 0,
+            "totalEpisodeCount": None,
+            "sizeGiB": None,
+            "missingCount": 0,
+            "missing": None,
+        },
         {
             "seasonNumber": 1,
             "monitored": True,

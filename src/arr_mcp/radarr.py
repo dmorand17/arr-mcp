@@ -39,6 +39,7 @@ from arr_mcp.formatting import (
     movie_release,
     page_records,
     profile_card,
+    table_rows,
 )
 
 _AVAILABILITY = {"announced", "inCinemas", "released"}
@@ -91,7 +92,7 @@ def register_radarr(
             "matched": len(matched),
             "returned": len(page),
             "truncated": len(page) < len(matched),
-            "movies": [movie_card(item) for item in page],
+            "movies": table_rows([movie_card(item) for item in page]),
         }
 
     @mcp.tool(annotations=READ)
@@ -112,7 +113,7 @@ def register_radarr(
             "matched": len(found),
             "returned": len(page),
             "truncated": len(page) < len(found),
-            "results": [movie_lookup_card(item) for item in page],
+            "results": table_rows([movie_lookup_card(item) for item in page]),
         }
 
     @mcp.tool(annotations=READ)
@@ -154,7 +155,7 @@ def register_radarr(
             },
         )
         records, paging = page_records(payload)
-        return {**paging, "movies": [movie_release(item) for item in records]}
+        return {**paging, "movies": table_rows([movie_release(item) for item in records])}
 
     @mcp.tool(annotations=READ)
     async def radarr_calendar(
@@ -178,7 +179,7 @@ def register_radarr(
             "start": start_day,
             "end": end_day,
             "count": len(movies),
-            "movies": [movie_release(item) for item in movies],
+            "movies": table_rows([movie_release(item) for item in movies]),
         }
 
     @mcp.tool(annotations=READ)
@@ -245,7 +246,7 @@ def register_radarr(
             },
         )
         records, paging = page_records(payload)
-        return {**paging, "movies": [movie_card(item) for item in records]}
+        return {**paging, "movies": table_rows([movie_card(item) for item in records])}
 
     @mcp.tool(annotations=WRITE)
     async def radarr_blocklist_and_search(queue_id: int, force: bool = False) -> dict[str, Any]:

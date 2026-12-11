@@ -21,6 +21,7 @@ from arr_mcp.formatting import (
     root_card,
     status_card,
     stuck_card,
+    table_rows,
 )
 
 READ = {
@@ -54,13 +55,13 @@ async def system_status(client: ArrClient) -> dict[str, Any]:
 async def quality_profiles(client: ArrClient) -> dict[str, Any]:
     payload = await client.get("/qualityprofile")
     profiles = as_dicts(payload, "Quality profiles")
-    return {"profiles": [profile_card(profile) for profile in profiles]}
+    return {"profiles": table_rows([profile_card(profile) for profile in profiles])}
 
 
 async def root_folders(client: ArrClient) -> dict[str, Any]:
     payload = await client.get("/rootfolder")
     folders = as_dicts(payload, "Root folders")
-    return {"rootFolders": [root_card(folder) for folder in folders]}
+    return {"rootFolders": table_rows([root_card(folder) for folder in folders])}
 
 
 async def download_queue(
@@ -81,7 +82,8 @@ async def download_queue(
         params.update(extra_params)
     payload = await client.get("/queue", params=params)
     records, paging = page_records(payload)
-    return {**paging, "records": [queue_card(record, parent_key=parent_key) for record in records]}
+    cards = [queue_card(record, parent_key=parent_key) for record in records]
+    return {**paging, "records": table_rows(cards)}
 
 
 # downloadFolderImported is 3 in both Radarr's and Sonarr's history event enums.
@@ -126,7 +128,7 @@ async def import_history(
         "count": len(picked),
         "returned": len(page),
         "truncated": len(page) < len(picked),
-        "imports": [card(record, zone) for _, record in page],
+        "imports": table_rows([card(record, zone) for _, record in page]),
     }
 
 
@@ -140,7 +142,7 @@ async def disk_space(client: ArrClient) -> dict[str, Any]:
         disks, disk_error = [], str(exc)
     cards = [disk_card(folder, disks) for folder in folders if folder.get("path")]
     result: dict[str, Any] = {
-        "rootFolders": cards,
+        "rootFolders": table_rows(cards),
         "anyLow": any(card.get("low") for card in cards),
         "lowMeans": "under 50 GiB or under 10% free",
     }
@@ -176,7 +178,7 @@ def stuck_downloads(records: list[dict[str, Any]], *, parent_key: str) -> dict[s
             by_download[key] = card
         cards.append(card)
     total = sum(1 for record in records if record)
-    return {"queueTotal": total, "stuck": len(cards), "downloads": cards}
+    return {"queueTotal": total, "stuck": len(cards), "downloads": table_rows(cards)}
 
 
 def find_queue_item(records: list[dict[str, Any]], queue_id: int, app: str) -> dict[str, Any]:

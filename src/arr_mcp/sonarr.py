@@ -45,6 +45,7 @@ from arr_mcp.formatting import (
     season_card,
     series_card,
     series_lookup_card,
+    table_rows,
 )
 
 _MONITOR = {
@@ -127,7 +128,7 @@ def register_sonarr(
             "matched": len(matched),
             "returned": len(page),
             "truncated": len(page) < len(matched),
-            "series": [series_card(item) for item in page],
+            "series": table_rows([series_card(item) for item in page]),
         }
 
     @mcp.tool(annotations=READ)
@@ -144,7 +145,7 @@ def register_sonarr(
             "matched": len(found),
             "returned": len(page),
             "truncated": len(page) < len(found),
-            "results": [series_lookup_card(item) for item in page],
+            "results": table_rows([series_lookup_card(item) for item in page]),
         }
 
     @mcp.tool(annotations=READ)
@@ -188,7 +189,7 @@ def register_sonarr(
             },
         )
         records, paging = page_records(payload)
-        return {**paging, "episodes": [missing_episode(item) for item in records]}
+        return {**paging, "episodes": table_rows([missing_episode(item) for item in records])}
 
     @mcp.tool(annotations=READ)
     async def sonarr_calendar(
@@ -213,7 +214,7 @@ def register_sonarr(
             "start": start_day,
             "end": end_day,
             "count": len(episodes),
-            "episodes": [calendar_episode(item) for item in episodes],
+            "episodes": table_rows([calendar_episode(item) for item in episodes]),
         }
 
     @mcp.tool(annotations=READ)
@@ -294,10 +295,12 @@ def register_sonarr(
         return {
             **series_card(series),
             "missingCount": sum(len(codes) for codes in missing.values()),
-            "seasons": [
-                season_card(item, missing.get(int(item.get("seasonNumber") or 0), []))
-                for item in seasons
-            ],
+            "seasons": table_rows(
+                [
+                    season_card(item, missing.get(int(item.get("seasonNumber") or 0), []))
+                    for item in seasons
+                ]
+            ),
         }
 
     @mcp.tool(annotations=READ)
@@ -316,7 +319,7 @@ def register_sonarr(
             },
         )
         records, paging = page_records(payload)
-        return {**paging, "episodes": [cutoff_episode(item) for item in records]}
+        return {**paging, "episodes": table_rows([cutoff_episode(item) for item in records])}
 
     @mcp.tool(annotations=WRITE)
     async def sonarr_blocklist_and_search(queue_id: int, force: bool = False) -> dict[str, Any]:

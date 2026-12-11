@@ -18,7 +18,11 @@ INSTRUCTIONS = (
     "No tool deletes titles or files from the library, and there are no indexer tools. "
     "Look up a title before adding it, and pass the tvdbId or tmdbId from that lookup. "
     "Quality profile and root folder can be omitted; the tool picks a default and reports it. "
-    "Present lists of movies, series, episodes, queue items or history items as a table."
+    "When a result holds more than one movie, series, episode, lookup result, queue item, "
+    "history item, season, quality profile or root folder, present it as a table with one "
+    "row per item. Rows in a list share the same keys, so use them as the columns: lead with "
+    "the title, and leave ids, paths and overviews out unless the user needs them. "
+    "A single item reads better as a short list."
 )
 
 
