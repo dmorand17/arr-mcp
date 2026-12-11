@@ -16,7 +16,8 @@ INSTRUCTIONS = (
     "A description that starts with 'WRITE' adds a title or queues a search. "
     "There are no delete tools and no indexer tools. "
     "Look up a title before adding it, and pass the tvdbId or tmdbId from that lookup. "
-    "Quality profile and root folder can be omitted; the tool picks a default and reports it."
+    "Quality profile and root folder can be omitted; the tool picks a default and reports it. "
+    "Present lists of movies, series, episodes, queue items or history items as a table."
 )
 
 

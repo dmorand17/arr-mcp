@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import timezone
 from typing import Any
 
 from fastmcp.exceptions import ToolError
@@ -9,6 +11,8 @@ from fastmcp.exceptions import ToolError
 from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
     as_dicts,
+    history_moment,
+    history_window,
     page_records,
     profile_card,
     queue_card,
@@ -75,3 +79,49 @@ async def download_queue(
     payload = await client.get("/queue", params=params)
     records, paging = page_records(payload)
     return {**paging, "records": [queue_card(record, parent_key=parent_key) for record in records]}
+
+
+# downloadFolderImported is 3 in both Radarr's and Sonarr's history event enums.
+_IMPORTED_EVENT = 3
+
+
+async def import_history(
+    client: ArrClient,
+    *,
+    since: str | None,
+    until: str | None,
+    hours: int | None,
+    utc_offset: str | None,
+    limit: int,
+    include_params: dict[str, Any],
+    card: Callable[[dict[str, Any], timezone], dict[str, Any]],
+) -> dict[str, Any]:
+    """Files imported from the download client in a window, newest first."""
+    start, end, zone = history_window(since, until, hours, utc_offset)
+    payload = await client.get(
+        "/history/since",
+        params={
+            "date": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "eventType": _IMPORTED_EVENT,
+            **include_params,
+        },
+    )
+    records = as_dicts(payload, "History")
+    picked: list[tuple[Any, dict[str, Any]]] = []
+    for record in records:
+        if str(record.get("eventType") or "").casefold() != "downloadfolderimported":
+            continue
+        moment = history_moment(record.get("date"))
+        if moment is not None and not (start <= moment < end):
+            continue
+        picked.append((moment, record))
+    picked.sort(key=lambda pair: pair[0].timestamp() if pair[0] else 0, reverse=True)
+    page = picked[:limit]
+    return {
+        "since": start.astimezone(zone).isoformat(),
+        "until": end.astimezone(zone).isoformat(),
+        "count": len(picked),
+        "returned": len(page),
+        "truncated": len(page) < len(picked),
+        "imports": [card(record, zone) for _, record in page],
+    }

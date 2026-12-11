@@ -63,8 +63,10 @@ When adding, a single quality profile or root folder is used as-is. Otherwise th
 | `sonarr_queue` | `radarr_queue` | Read | Download queue |
 | `sonarr_missing` | `radarr_missing` | Read | Wanted items with no file |
 | `sonarr_calendar` | `radarr_calendar` | Read | Upcoming releases, default next 7 days |
+| `sonarr_history` | `radarr_history` | Read | Episodes or movies imported in a window, default last 24 hours |
 | `sonarr_add_series` | `radarr_add_movie` | **Write** | Add by `tvdb_id` / `tmdb_id` or `imdb_id` |
 | `sonarr_search` | `radarr_search` | **Write** | Queue a series/episode or movie search |
+| `sonarr_search_missing` | | **Write** | Search the missing episodes of one show, by name |
 
 ## 🔌 Clients
 

@@ -57,10 +57,12 @@ async def test_registered_tools_mark_writes_and_skip_radarr():
         "sonarr_missing",
         "sonarr_calendar",
         "sonarr_add_series",
+        "sonarr_history",
         "sonarr_search",
+        "sonarr_search_missing",
     }
     by_name = {tool.name: tool for tool in tools}
-    for name in ("sonarr_add_series", "sonarr_search"):
+    for name in ("sonarr_add_series", "sonarr_search", "sonarr_search_missing"):
         assert by_name[name].description.startswith("WRITE:")
         assert by_name[name].annotations.read_only_hint is False
         assert by_name[name].annotations.destructive_hint is False
@@ -291,3 +293,122 @@ async def test_search_commands_and_api_errors_hide_the_key():
     text = result.content[0].text
     assert "401" in text
     assert SONARR_KEY not in text
+
+
+EPISODES = [
+    {
+        "id": 11,
+        "seasonNumber": 1,
+        "episodeNumber": 1,
+        "monitored": True,
+        "hasFile": True,
+        "airDateUtc": "2002-06-02T01:00:00Z",
+    },
+    {
+        "id": 12,
+        "seasonNumber": 1,
+        "episodeNumber": 2,
+        "monitored": True,
+        "hasFile": False,
+        "airDateUtc": "2002-06-09T01:00:00Z",
+    },
+    {
+        "id": 13,
+        "seasonNumber": 1,
+        "episodeNumber": 3,
+        "monitored": False,
+        "hasFile": False,
+        "airDateUtc": "2002-06-16T01:00:00Z",
+    },
+    {
+        "id": 21,
+        "seasonNumber": 2,
+        "episodeNumber": 1,
+        "monitored": True,
+        "hasFile": False,
+        "airDateUtc": "2003-06-01T01:00:00Z",
+    },
+    {
+        "id": 99,
+        "seasonNumber": 9,
+        "episodeNumber": 1,
+        "monitored": True,
+        "hasFile": False,
+        "airDateUtc": "2999-01-01T01:00:00Z",
+    },
+    {"id": 98, "seasonNumber": 9, "episodeNumber": 2, "monitored": True, "hasFile": False},
+]
+
+
+async def test_search_missing_searches_only_aired_monitored_episodes_without_files():
+    with respx.mock() as router:
+        router.get(f"{API}/series").mock(return_value=httpx.Response(200, json=SERIES))
+        episodes = router.get(f"{API}/episode").mock(
+            return_value=httpx.Response(200, json=EPISODES)
+        )
+        command = router.post(f"{API}/command").mock(
+            return_value=httpx.Response(
+                201, json={"id": 5, "name": "EpisodeSearch", "status": "queued"}
+            )
+        )
+        async with Client(_server()) as client:
+            queued = await tool_data(client, "sonarr_search_missing", {"show": "the wire"})
+    assert episodes.calls[0].request.url.params["seriesId"] == "2"
+    assert json.loads(command.calls[0].request.content) == {
+        "name": "EpisodeSearch",
+        "episodeIds": [12, 21],
+    }
+    assert queued["queued"] is True
+    assert queued["commandId"] == 5
+    assert queued["seriesId"] == 2
+    assert queued["series"] == "The Wire"
+    assert queued["missingCount"] == 2
+    assert queued["episodes"] == ["S01E02", "S02E01"]
+
+
+async def test_search_missing_queues_nothing_when_nothing_is_missing():
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{API}/series").mock(return_value=httpx.Response(200, json=SERIES))
+        router.get(f"{API}/episode").mock(return_value=httpx.Response(200, json=EPISODES[:1]))
+        command = router.post(f"{API}/command").mock(return_value=httpx.Response(500))
+        async with Client(_server()) as client:
+            result = await tool_data(client, "sonarr_search_missing", {"show": "Breaking"})
+    assert command.called is False
+    assert result["queued"] is False
+    assert result["series"] == "Breaking Bad"
+    assert result["missingCount"] == 0
+
+
+async def test_search_missing_needs_a_show_that_matches_one_series():
+    library = [
+        *SERIES,
+        {"id": 3, "title": "The Office (US)", "year": 2005, "monitored": True},
+        {"id": 4, "title": "The Office", "year": 2001, "monitored": True},
+        {"id": 5, "title": "Paused Show", "year": 2010, "monitored": False},
+    ]
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{API}/series").mock(return_value=httpx.Response(200, json=library))
+        router.get(f"{API}/episode").mock(return_value=httpx.Response(200, json=[]))
+        command = router.post(f"{API}/command").mock(return_value=httpx.Response(500))
+        async with Client(_server()) as client:
+            blank = await client.call_tool(
+                "sonarr_search_missing", {"show": "  "}, raise_on_error=False
+            )
+            missing_arg = await client.call_tool("sonarr_search_missing", {}, raise_on_error=False)
+            none = await client.call_tool(
+                "sonarr_search_missing", {"show": "Sopranos"}, raise_on_error=False
+            )
+            several = await client.call_tool(
+                "sonarr_search_missing", {"show": "the"}, raise_on_error=False
+            )
+            paused = await client.call_tool(
+                "sonarr_search_missing", {"show": "paused show"}, raise_on_error=False
+            )
+            exact = await tool_data(client, "sonarr_search_missing", {"show": "The Office"})
+    for result in (blank, missing_arg, none, several, paused):
+        assert result.is_error
+    assert "No series" in none.content[0].text
+    assert "The Wire" in several.content[0].text
+    assert "not monitored" in paused.content[0].text
+    assert exact["seriesId"] == 4
+    assert command.called is False

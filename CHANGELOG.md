@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `radarr_history` and `sonarr_history` list what was imported from the download client on a day or in a window, newest first, with quality, size and import time.
+- `sonarr_search_missing` queues a search for the aired, monitored episodes of one show that have no file. It takes a show name and refuses a name that matches no series or several.
+- Server instructions ask clients to show lists of movies, series, episodes, queue or history items as a table.
 - `radarr_add_movie` accepts `imdb_id` as well as `tmdb_id`, and a `minimum_availability` (default `released`).
 - `radarr_lookup_movie` reads a bare `tt…` term as an IMDb id.
 - MIT license, contributing guide, and security policy.

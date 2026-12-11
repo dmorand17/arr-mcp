@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 
 from fastmcp.exceptions import ToolError
@@ -80,6 +80,140 @@ def calendar_range(
     if end_day < start_day:
         raise ToolError("end date is before the start date")
     return start_day.isoformat(), end_day.isoformat()
+
+
+def _parse_offset(text: str | None) -> timezone:
+    if text is None or not text.strip():
+        return UTC
+    cleaned = text.strip().upper()
+    if cleaned in {"Z", "UTC"}:
+        return UTC
+    try:
+        parsed = datetime.fromisoformat(f"2000-01-01T00:00:00{cleaned}")
+    except ValueError:
+        raise ToolError("utc_offset must look like -05:00 or +01:00") from None
+    if parsed.tzinfo is None:
+        raise ToolError("utc_offset must look like -05:00 or +01:00")
+    return timezone(parsed.utcoffset() or timedelta(0))
+
+
+def _parse_moment(text: str, zone: timezone, *, end_of_day: bool) -> datetime:
+    cleaned = text.strip()
+    try:
+        if len(cleaned) == 10:
+            day = date.fromisoformat(cleaned)
+            moment = datetime(day.year, day.month, day.day, tzinfo=zone)
+            return moment + timedelta(days=1) if end_of_day else moment
+        moment = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+    except ValueError:
+        raise ToolError("since and until must be YYYY-MM-DD or an ISO 8601 date-time") from None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=zone)
+
+
+def history_window(
+    since: str | None,
+    until: str | None,
+    hours: int | None,
+    utc_offset: str | None,
+) -> tuple[datetime, datetime, timezone]:
+    """Return the UTC start and end of a history window, plus the zone to report in.
+
+    A bare date in since covers that whole day at utc_offset; a bare date in
+    until runs to the end of that day. With no since, look back `hours`.
+    """
+    zone = _parse_offset(utc_offset)
+    now = datetime.now(UTC)
+    if since and since.strip():
+        start = _parse_moment(since, zone, end_of_day=False)
+        if until and until.strip():
+            end = _parse_moment(until, zone, end_of_day=True)
+        elif len(since.strip()) == 10:
+            end = start + timedelta(days=1)
+        else:
+            end = now
+    else:
+        if until and until.strip():
+            raise ToolError("Pass since along with until")
+        span = clamp_int(hours, default=24, upper=24 * 31, label="hours")
+        end = now
+        start = now - timedelta(hours=span)
+    start, end = start.astimezone(UTC), end.astimezone(UTC)
+    if end <= start:
+        raise ToolError("until is not after since")
+    if end - start > timedelta(days=31):
+        raise ToolError("The window can be at most 31 days")
+    return start, end, zone
+
+
+def history_moment(text: Any) -> datetime | None:
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _data_value(record: dict[str, Any], key: str) -> Any:
+    data = record.get("data")
+    if not isinstance(data, dict):
+        return None
+    wanted = key.casefold()
+    for name, value in data.items():
+        if str(name).casefold() == wanted:
+            return value
+    return None
+
+
+def _data_int(record: dict[str, Any], key: str) -> int | None:
+    value = _data_value(record, key)
+    try:
+        number = int(str(value))
+    except TypeError, ValueError:
+        return None
+    return number if number > 0 else None
+
+
+def _import_base(record: dict[str, Any], zone: timezone) -> dict[str, Any]:
+    moment = history_moment(record.get("date"))
+    client_name = _data_value(record, "downloadClientName") or _data_value(record, "downloadClient")
+    return {
+        "importedAt": moment.astimezone(zone).isoformat() if moment else record.get("date"),
+        "quality": quality_name(record),
+        "sizeGiB": gib(_data_int(record, "size")),
+        "release": record.get("sourceTitle"),
+        "releaseGroup": _data_value(record, "releaseGroup") or None,
+        "downloadClient": client_name or None,
+    }
+
+
+def movie_import_card(record: dict[str, Any], zone: timezone) -> dict[str, Any]:
+    movie = record.get("movie") if isinstance(record.get("movie"), dict) else {}
+    return drop_none(
+        {
+            "movieId": record.get("movieId") or movie.get("id"),
+            "title": movie.get("title"),
+            "year": movie.get("year"),
+            "tmdbId": movie.get("tmdbId"),
+            **_import_base(record, zone),
+        }
+    )
+
+
+def episode_import_card(record: dict[str, Any], zone: timezone) -> dict[str, Any]:
+    series = record.get("series") if isinstance(record.get("series"), dict) else {}
+    episode = record.get("episode") if isinstance(record.get("episode"), dict) else {}
+    return drop_none(
+        {
+            "seriesId": record.get("seriesId") or series.get("id"),
+            "series": series.get("title"),
+            "episodeId": record.get("episodeId") or episode.get("id"),
+            "episode": episode_code(episode.get("seasonNumber"), episode.get("episodeNumber")),
+            "episodeTitle": episode.get("title"),
+            **_import_base(record, zone),
+        }
+    )
 
 
 def matches(

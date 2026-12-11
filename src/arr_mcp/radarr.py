@@ -7,7 +7,15 @@ from typing import Any
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from arr_mcp.api import READ, WRITE, download_queue, quality_profiles, root_folders, system_status
+from arr_mcp.api import (
+    READ,
+    WRITE,
+    download_queue,
+    import_history,
+    quality_profiles,
+    root_folders,
+    system_status,
+)
 from arr_mcp.auth.identity import log_write
 from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
@@ -20,6 +28,7 @@ from arr_mcp.formatting import (
     library_id,
     matches,
     movie_card,
+    movie_import_card,
     movie_lookup_card,
     movie_release,
     page_records,
@@ -159,6 +168,41 @@ def register_radarr(mcp: FastMCP, client: ArrClient) -> None:
             "count": len(movies),
             "movies": [movie_release(item) for item in movies],
         }
+
+    @mcp.tool(annotations=READ)
+    async def radarr_history(
+        since: str | None = None,
+        until: str | None = None,
+        hours: int | None = None,
+        utc_offset: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Read-only. Movies Radarr imported from the download client, newest first.
+
+        Answers "what came in today": pass today's date as since and the
+        user's utc_offset. With no since, covers the last 24 hours. Each item
+        has the import time, quality, size and release name. Windows are at
+        most 31 days.
+
+        Args:
+            since: Start, YYYY-MM-DD or an ISO 8601 date-time. A bare date
+                covers that whole day.
+            until: Optional end, same formats. A bare date runs to the end of that day.
+            hours: With no since, look back this many hours. Default 24, at most 744.
+            utc_offset: Offset for bare dates, naive times and the reported
+                times, such as -05:00. Default UTC.
+            limit: Most imports to return, newest first. Default 50, at most 200.
+        """
+        return await import_history(
+            client,
+            since=since,
+            until=until,
+            hours=hours,
+            utc_offset=utc_offset,
+            limit=clamp_int(limit, default=50, upper=200, label="limit"),
+            include_params={"includeMovie": True},
+            card=movie_import_card,
+        )
 
     @mcp.tool(annotations=WRITE)
     async def radarr_add_movie(

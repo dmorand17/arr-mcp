@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from arr_mcp.api import READ, WRITE, download_queue, quality_profiles, root_folders, system_status
+from arr_mcp.api import (
+    READ,
+    WRITE,
+    download_queue,
+    import_history,
+    quality_profiles,
+    root_folders,
+    system_status,
+)
 from arr_mcp.auth.identity import log_write
 from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
@@ -18,6 +27,9 @@ from arr_mcp.formatting import (
     choose_root,
     clamp_int,
     command_card,
+    episode_code,
+    episode_import_card,
+    history_moment,
     library_id,
     matches,
     missing_episode,
@@ -38,6 +50,33 @@ _MONITOR = {
     "lastSeason",
     "none",
 }
+
+
+def _pick_series(series: list[dict[str, Any]], show: str) -> dict[str, Any]:
+    """Resolve a show name to one series in the library, or explain why not."""
+    wanted = show.strip().casefold()
+    exact = [item for item in series if str(item.get("title") or "").casefold() == wanted]
+    if len(exact) == 1:
+        return exact[0]
+    pool = exact or [item for item in series if matches(item, show, ("title",), ())]
+    if len(pool) == 1:
+        return pool[0]
+    if not pool:
+        raise ToolError(f"No series in Sonarr matches {show.strip()!r}. Check sonarr_list_series.")
+    options = "; ".join(
+        f"{item.get('title')} ({item.get('year')}) id {item.get('id')}" for item in pool[:10]
+    )
+    more = f" and {len(pool) - 10} more" if len(pool) > 10 else ""
+    raise ToolError(
+        f"{len(pool)} series match {show.strip()!r}: {options}{more}. Use the full title."
+    )
+
+
+def _is_missing(episode: dict[str, Any], now: datetime) -> bool:
+    if not episode.get("monitored") or episode.get("hasFile"):
+        return False
+    aired = history_moment(episode.get("airDateUtc"))
+    return aired is not None and aired <= now
 
 
 def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
@@ -149,6 +188,41 @@ def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
             "episodes": [calendar_episode(item) for item in episodes],
         }
 
+    @mcp.tool(annotations=READ)
+    async def sonarr_history(
+        since: str | None = None,
+        until: str | None = None,
+        hours: int | None = None,
+        utc_offset: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Read-only. Episodes Sonarr imported from the download client, newest first.
+
+        Answers "what came in today": pass today's date as since and the
+        user's utc_offset. With no since, covers the last 24 hours. Each item
+        has the import time, quality, size and release name. Windows are at
+        most 31 days.
+
+        Args:
+            since: Start, YYYY-MM-DD or an ISO 8601 date-time. A bare date
+                covers that whole day.
+            until: Optional end, same formats. A bare date runs to the end of that day.
+            hours: With no since, look back this many hours. Default 24, at most 744.
+            utc_offset: Offset for bare dates, naive times and the reported
+                times, such as -05:00. Default UTC.
+            limit: Most imports to return, newest first. Default 50, at most 200.
+        """
+        return await import_history(
+            client,
+            since=since,
+            until=until,
+            hours=hours,
+            utc_offset=utc_offset,
+            limit=clamp_int(limit, default=50, upper=200, label="limit"),
+            include_params={"includeSeries": True, "includeEpisode": True},
+            card=episode_import_card,
+        )
+
     @mcp.tool(annotations=WRITE)
     async def sonarr_add_series(
         tvdb_id: int,
@@ -234,6 +308,59 @@ def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
             "qualityProfileDefaulted": quality_profile_id is None,
             "rootFolderDefaulted": root_folder_path is None,
         }
+
+    @mcp.tool(annotations=WRITE)
+    async def sonarr_search_missing(show: str) -> dict[str, Any]:
+        """WRITE: queue a Sonarr search for the missing episodes of one show.
+
+        This asks Sonarr to search for releases. It does not delete anything
+        or change settings. show is required: a title or part of one, matched
+        against series already in Sonarr. An exact title wins; otherwise the
+        name must match one series, and the error lists the candidates when
+        it matches several. Only monitored episodes that have aired and have
+        no file are searched. Nothing is queued when none are missing.
+
+        Args:
+            show: Series title, such as The Wire.
+        """
+        log_write("sonarr_search_missing")
+        if not show or not show.strip():
+            raise ToolError("show is required")
+        series = _pick_series(as_dicts(await client.get("/series"), "Series"), show)
+        series_id = library_id(series)
+        if series_id is None:
+            raise ToolError(f"Sonarr returned no id for {series.get('title')}")
+        if series.get("monitored") is False:
+            raise ToolError(
+                f"{series.get('title')} is not monitored in Sonarr, so it has no wanted episodes"
+            )
+        episodes = as_dicts(
+            await client.get("/episode", params={"seriesId": series_id}), "Episodes"
+        )
+        now = datetime.now(UTC)
+        missing = sorted(
+            (item for item in episodes if _is_missing(item, now) and library_id(item)),
+            key=lambda item: (item.get("seasonNumber") or 0, item.get("episodeNumber") or 0),
+        )
+        result: dict[str, Any] = {
+            "seriesId": series_id,
+            "series": series.get("title"),
+            "year": series.get("year"),
+            "missingCount": len(missing),
+            "episodes": [
+                episode_code(item.get("seasonNumber"), item.get("episodeNumber"))
+                for item in missing[:50]
+            ],
+        }
+        if not missing:
+            return {"queued": False, **result}
+        queued = await client.post(
+            "/command",
+            json={"name": "EpisodeSearch", "episodeIds": [item["id"] for item in missing]},
+        )
+        if not isinstance(queued, dict):
+            queued = {}
+        return {**command_card(queued), **result}
 
     @mcp.tool(annotations=WRITE)
     async def sonarr_search(
