@@ -248,7 +248,12 @@ def page_records(payload: Any) -> tuple[list[dict[str, Any]], dict[str, int]]:
     }
 
 
-def choose_profile(profiles: list[dict[str, Any]], requested_id: int | None) -> dict[str, Any]:
+def choose_profile(
+    profiles: list[dict[str, Any]],
+    requested_id: int | None,
+    configured: str | None = None,
+    setting: str = "DEFAULT_QUALITY_PROFILE",
+) -> dict[str, Any]:
     if not profiles:
         raise ToolError("No quality profiles are configured")
     if requested_id is not None:
@@ -257,6 +262,19 @@ def choose_profile(profiles: list[dict[str, Any]], requested_id: int | None) -> 
                 return profile
         options = ", ".join(f"{profile.get('id')}={profile.get('name')}" for profile in profiles)
         raise ToolError(f"Quality profile {requested_id} was not found. Available: {options}")
+    if configured:
+        wanted = configured.strip().casefold()
+        for profile in profiles:
+            if (
+                str(profile.get("id")) == wanted
+                or str(profile.get("name") or "").strip().casefold() == wanted
+            ):
+                return profile
+        options = ", ".join(f"{profile.get('id')}={profile.get('name')}" for profile in profiles)
+        raise ToolError(
+            f"{setting} does not match any quality profile on the server. "
+            f"Fix the setting or pass quality_profile_id. Available: {options}"
+        )
     if len(profiles) == 1:
         return profiles[0]
     by_name = {str(profile.get("name") or "").strip().casefold(): profile for profile in profiles}
@@ -273,10 +291,25 @@ def choose_profile(profiles: list[dict[str, Any]], requested_id: int | None) -> 
     )
 
 
-def choose_root(folders: list[dict[str, Any]], requested_path: str | None) -> dict[str, Any]:
+def choose_root(
+    folders: list[dict[str, Any]],
+    requested_path: str | None,
+    configured: str | None = None,
+    setting: str = "DEFAULT_ROOT_FOLDER",
+) -> dict[str, Any]:
     usable = [folder for folder in folders if folder.get("path")]
     if not usable:
         raise ToolError("No root folders are configured")
+    if not requested_path and configured:
+        wanted = configured.strip().rstrip("/")
+        for folder in usable:
+            if str(folder["path"]).rstrip("/") == wanted:
+                return folder
+        options = ", ".join(str(folder["path"]) for folder in usable)
+        raise ToolError(
+            f"{setting} does not match any root folder on the server. "
+            f"Fix the setting or pass root_folder_path. Available: {options}"
+        )
     if requested_path:
         wanted = requested_path.rstrip("/")
         for folder in usable:
@@ -506,3 +539,97 @@ def command_card(payload: dict[str, Any] | None, **extra: Any) -> dict[str, Any]
             **extra,
         }
     )
+
+
+_STUCK_STATES = {"importblocked", "importfailed", "failedpending", "failed"}
+_STUCK_STATUS = {"warning", "error"}
+
+
+def is_stuck(record: dict[str, Any]) -> bool:
+    tracked = str(record.get("trackedDownloadStatus") or "").casefold()
+    state = str(record.get("trackedDownloadState") or "").casefold()
+    status = str(record.get("status") or "").casefold()
+    return tracked in _STUCK_STATUS or state in _STUCK_STATES or status in {"warning", "failed"}
+
+
+def queue_messages(record: dict[str, Any], limit: int = 5) -> list[str]:
+    lines: list[str] = []
+    error = record.get("errorMessage")
+    if error:
+        lines.append(truncate(str(error), 200) or "")
+    for item in record.get("statusMessages") or []:
+        if not isinstance(item, dict):
+            continue
+        for message in item.get("messages") or []:
+            text = truncate(str(message), 200)
+            if text and text not in lines:
+                lines.append(text)
+    return lines[:limit]
+
+
+def stuck_card(record: dict[str, Any], *, parent_key: str) -> dict[str, Any]:
+    card = queue_card(record, parent_key=parent_key)
+    card["queueId"] = card.pop("id", None)
+    card["state"] = record.get("trackedDownloadState")
+    card["messages"] = queue_messages(record)
+    return drop_none(card)
+
+
+def disk_card(folder: dict[str, Any], disks: list[dict[str, Any]]) -> dict[str, Any]:
+    path = str(folder.get("path") or "")
+    best: dict[str, Any] | None = None
+    for disk in disks:
+        mount = str(disk.get("path") or "")
+        if not mount:
+            continue
+        prefix = mount if mount.endswith("/") else f"{mount}/"
+        if (path == mount or path.startswith(prefix)) and (
+            best is None or len(mount) > len(str(best.get("path") or ""))
+        ):
+            best = disk
+    free = folder.get("freeSpace")
+    if free is None and best is not None:
+        free = best.get("freeSpace")
+    total = best.get("totalSpace") if best else None
+    percent = None
+    if isinstance(free, int | float) and isinstance(total, int | float) and total > 0:
+        percent = round(100 * free / total, 1)
+    low = None
+    if isinstance(free, int | float):
+        low = free < 50 * 1024**3 or (percent is not None and percent < 10)
+    return drop_none(
+        {
+            "path": path or None,
+            "accessible": folder.get("accessible"),
+            "disk": best.get("path") if best else None,
+            "freeGiB": gib(free),
+            "totalGiB": gib(total),
+            "percentFree": percent,
+            "low": low,
+        }
+    )
+
+
+def season_card(season: dict[str, Any], missing: list[str]) -> dict[str, Any]:
+    stats = season.get("statistics") if isinstance(season.get("statistics"), dict) else {}
+    return drop_none(
+        {
+            "seasonNumber": season.get("seasonNumber"),
+            "monitored": season.get("monitored"),
+            "episodeFileCount": stats.get("episodeFileCount"),
+            "episodeCount": stats.get("episodeCount"),
+            "totalEpisodeCount": stats.get("totalEpisodeCount"),
+            "sizeGiB": gib(stats.get("sizeOnDisk")),
+            "missingCount": len(missing),
+            "missing": missing or None,
+        }
+    )
+
+
+def cutoff_episode(episode: dict[str, Any]) -> dict[str, Any]:
+    card = missing_episode(episode)
+    episode_file = (
+        episode.get("episodeFile") if isinstance(episode.get("episodeFile"), dict) else None
+    )
+    card["quality"] = quality_name(episode_file)
+    return drop_none(card)

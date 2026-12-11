@@ -25,6 +25,8 @@ class ConfigError(Exception):
 class AppConfig:
     url: str
     api_key: str
+    default_quality_profile: str | None = None
+    default_root_folder: str | None = None
 
     def __repr__(self) -> str:
         return f"AppConfig(url={self.url!r}, api_key='[redacted]')"
@@ -137,7 +139,12 @@ def _load_app(prefix: str) -> AppConfig | None:
         raise ConfigError(f"{prefix}_API_KEY is set but {prefix}_URL is missing")
     if api_key is None:
         raise ConfigError(f"{prefix}_URL is set but {prefix}_API_KEY is missing")
-    return AppConfig(url=normalize_base_url(url, f"{prefix}_URL"), api_key=api_key)
+    return AppConfig(
+        url=normalize_base_url(url, f"{prefix}_URL"),
+        api_key=api_key,
+        default_quality_profile=_env(f"{prefix}_DEFAULT_QUALITY_PROFILE"),
+        default_root_folder=_env(f"{prefix}_DEFAULT_ROOT_FOLDER"),
+    )
 
 
 def _port(value: str) -> int:

@@ -60,9 +60,21 @@ async def test_registered_tools_mark_writes_and_skip_radarr():
         "sonarr_history",
         "sonarr_search",
         "sonarr_search_missing",
+        "sonarr_disk_space",
+        "sonarr_stuck_downloads",
+        "sonarr_series_detail",
+        "sonarr_cutoff_unmet",
+        "sonarr_blocklist_and_search",
+        "sonarr_set_monitored",
     }
     by_name = {tool.name: tool for tool in tools}
-    for name in ("sonarr_add_series", "sonarr_search", "sonarr_search_missing"):
+    for name in (
+        "sonarr_add_series",
+        "sonarr_search",
+        "sonarr_search_missing",
+        "sonarr_blocklist_and_search",
+        "sonarr_set_monitored",
+    ):
         assert by_name[name].description.startswith("WRITE:")
         assert by_name[name].annotations.read_only_hint is False
         assert by_name[name].annotations.destructive_hint is False

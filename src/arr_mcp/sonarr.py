@@ -11,10 +11,15 @@ from fastmcp.exceptions import ToolError
 from arr_mcp.api import (
     READ,
     WRITE,
+    disk_space,
     download_queue,
+    find_queue_item,
     import_history,
     quality_profiles,
+    queue_details,
+    remove_and_blocklist,
     root_folders,
+    stuck_downloads,
     system_status,
 )
 from arr_mcp.auth.identity import log_write
@@ -27,6 +32,8 @@ from arr_mcp.formatting import (
     choose_root,
     clamp_int,
     command_card,
+    cutoff_episode,
+    drop_none,
     episode_code,
     episode_import_card,
     history_moment,
@@ -35,6 +42,7 @@ from arr_mcp.formatting import (
     missing_episode,
     page_records,
     profile_card,
+    season_card,
     series_card,
     series_lookup_card,
 )
@@ -79,7 +87,27 @@ def _is_missing(episode: dict[str, Any], now: datetime) -> bool:
     return aired is not None and aired <= now
 
 
-def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
+def _missing_codes(episodes: list[dict[str, Any]], now: datetime) -> dict[int, list[str]]:
+    by_season: dict[int, list[str]] = {}
+    ordered = sorted(
+        episodes, key=lambda item: (item.get("seasonNumber") or 0, item.get("episodeNumber") or 0)
+    )
+    for item in ordered:
+        if not _is_missing(item, now):
+            continue
+        code = episode_code(item.get("seasonNumber"), item.get("episodeNumber"))
+        if code:
+            by_season.setdefault(int(item.get("seasonNumber") or 0), []).append(code)
+    return by_season
+
+
+def register_sonarr(
+    mcp: FastMCP,
+    client: ArrClient,
+    *,
+    default_profile: str | None = None,
+    default_root: str | None = None,
+) -> None:
     @mcp.tool(annotations=READ)
     async def sonarr_status() -> dict[str, Any]:
         """Read-only. Sonarr version plus current health checks."""
@@ -223,6 +251,167 @@ def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
             card=episode_import_card,
         )
 
+    @mcp.tool(annotations=READ)
+    async def sonarr_disk_space() -> dict[str, Any]:
+        """Read-only. Free and total space for each Sonarr root folder, with a low-space flag."""
+        return await disk_space(client)
+
+    @mcp.tool(annotations=READ)
+    async def sonarr_stuck_downloads() -> dict[str, Any]:
+        """Read-only. Sonarr queue items stuck on a warning, an import error or a failure.
+
+        One entry per download; a season pack lists its episodes. Each has a
+        queueId, state and Sonarr's messages. Pass the queueId to
+        sonarr_blocklist_and_search to replace a bad release.
+        """
+        records = await queue_details(client, {"includeSeries": True, "includeEpisode": True})
+        return stuck_downloads(records, parent_key="series")
+
+    @mcp.tool(annotations=READ)
+    async def sonarr_series_detail(
+        show: str | None = None, series_id: int | None = None
+    ) -> dict[str, Any]:
+        """Read-only. One show's seasons with episode and file counts and missing episodes.
+
+        Pass show (a title or part of one, matched like sonarr_search_missing)
+        or series_id, not both. Missing means monitored, aired and no file.
+        """
+        if (series_id is None) == (show is None or not show.strip()):
+            raise ToolError("Pass exactly one of show or series_id")
+        if series_id is not None:
+            series = await client.get(f"/series/{series_id}")
+            if not isinstance(series, dict) or library_id(series) is None:
+                raise ToolError(f"Series {series_id} is not in Sonarr")
+        else:
+            series = _pick_series(as_dicts(await client.get("/series"), "Series"), show or "")
+        found_id = library_id(series)
+        episodes = as_dicts(await client.get("/episode", params={"seriesId": found_id}), "Episodes")
+        missing = _missing_codes(episodes, datetime.now(UTC))
+        seasons = sorted(
+            (item for item in series.get("seasons") or [] if isinstance(item, dict)),
+            key=lambda item: item.get("seasonNumber") or 0,
+        )
+        return {
+            **series_card(series),
+            "missingCount": sum(len(codes) for codes in missing.values()),
+            "seasons": [
+                season_card(item, missing.get(int(item.get("seasonNumber") or 0), []))
+                for item in seasons
+            ],
+        }
+
+    @mcp.tool(annotations=READ)
+    async def sonarr_cutoff_unmet(
+        page: int | None = None, page_size: int | None = None
+    ) -> dict[str, Any]:
+        """Read-only. Monitored episodes with a file below their quality profile's cutoff."""
+        payload = await client.get(
+            "/wanted/cutoff",
+            params={
+                "page": clamp_int(page, default=1, upper=1000, label="page"),
+                "pageSize": clamp_int(page_size, default=20, upper=50, label="page_size"),
+                "includeSeries": True,
+                "includeEpisodeFile": True,
+                "monitored": True,
+            },
+        )
+        records, paging = page_records(payload)
+        return {**paging, "episodes": [cutoff_episode(item) for item in records]}
+
+    @mcp.tool(annotations=WRITE)
+    async def sonarr_blocklist_and_search(queue_id: int, force: bool = False) -> dict[str, Any]:
+        """WRITE: replace one stuck Sonarr download.
+
+        Removes the download from the queue and from the download client,
+        blocklists that release so it is not grabbed again, then queues a
+        search for the episodes it covered (all of them, for a season pack).
+        The show stays in the library. Only items that
+        sonarr_stuck_downloads lists are accepted unless force is true.
+
+        Args:
+            queue_id: queueId from sonarr_stuck_downloads.
+            force: Replace the download even if it has no warning or error.
+        """
+        log_write("sonarr_blocklist_and_search")
+        records = await queue_details(client, {"includeSeries": True, "includeEpisode": True})
+        record = find_queue_item(records, queue_id, "Sonarr")
+        download_id = record.get("downloadId")
+        siblings = [
+            item
+            for item in records
+            if item is record or (download_id and item.get("downloadId") == download_id)
+        ]
+        episode_ids = sorted(
+            {item["episodeId"] for item in siblings if isinstance(item.get("episodeId"), int)}
+        )
+        series = record.get("series") if isinstance(record.get("series"), dict) else {}
+        await remove_and_blocklist(client, record, force)
+        result: dict[str, Any] = {
+            "removed": True,
+            "blocklisted": True,
+            "queueId": queue_id,
+            "release": record.get("title"),
+            "seriesId": record.get("seriesId") or series.get("id"),
+            "series": series.get("title"),
+            "episodeIds": episode_ids,
+        }
+        if not episode_ids:
+            return {
+                **result,
+                "queued": False,
+                "note": "Sonarr did not say which episodes these were",
+            }
+        queued = await client.post(
+            "/command", json={"name": "EpisodeSearch", "episodeIds": episode_ids}
+        )
+        return {**command_card(queued if isinstance(queued, dict) else {}), **result}
+
+    @mcp.tool(annotations=WRITE)
+    async def sonarr_set_monitored(
+        series_id: int, monitored: bool, season_number: int | None = None
+    ) -> dict[str, Any]:
+        """WRITE: turn monitoring on or off for one Sonarr series or one season.
+
+        With season_number, only that season changes, and Sonarr sets its
+        episodes to match. Without it, the series itself changes. Unmonitored
+        items are not searched for and drop out of the missing lists. Files
+        are not touched.
+
+        Args:
+            series_id: Sonarr series id from sonarr_list_series or sonarr_series_detail.
+            monitored: True to monitor, false to stop.
+            season_number: Season to change, such as 2. Omit for the whole series.
+        """
+        log_write("sonarr_set_monitored")
+        series = await client.get(f"/series/{series_id}")
+        if not isinstance(series, dict) or library_id(series) is None:
+            raise ToolError(f"Series {series_id} is not in Sonarr")
+        result: dict[str, Any] = {
+            "seriesId": series_id,
+            "series": series.get("title"),
+            "seasonNumber": season_number,
+            "monitored": monitored,
+        }
+        if season_number is None:
+            was = series.get("monitored")
+            if was != monitored:
+                await client.put(
+                    "/series/editor", json={"seriesIds": [series_id], "monitored": monitored}
+                )
+            return drop_none({**result, "was": was, "changed": was != monitored})
+        seasons = [item for item in series.get("seasons") or [] if isinstance(item, dict)]
+        season = next((item for item in seasons if item.get("seasonNumber") == season_number), None)
+        if season is None:
+            numbers = ", ".join(str(item.get("seasonNumber")) for item in seasons)
+            raise ToolError(
+                f"{series.get('title')} has no season {season_number}. Seasons: {numbers}"
+            )
+        was = season.get("monitored")
+        if was != monitored:
+            season["monitored"] = monitored
+            await client.put(f"/series/{series_id}", json=series)
+        return drop_none({**result, "was": was, "changed": was != monitored})
+
     @mcp.tool(annotations=WRITE)
     async def sonarr_add_series(
         tvdb_id: int,
@@ -276,8 +465,10 @@ def register_sonarr(mcp: FastMCP, client: ArrClient) -> None:
             }
         profiles = as_dicts(await client.get("/qualityprofile"), "Quality profiles")
         folders = as_dicts(await client.get("/rootfolder"), "Root folders")
-        profile = choose_profile(profiles, quality_profile_id)
-        folder = choose_root(folders, root_folder_path)
+        profile = choose_profile(
+            profiles, quality_profile_id, default_profile, "SONARR_DEFAULT_QUALITY_PROFILE"
+        )
+        folder = choose_root(folders, root_folder_path, default_root, "SONARR_DEFAULT_ROOT_FOLDER")
         created = await client.post(
             "/series",
             json={
