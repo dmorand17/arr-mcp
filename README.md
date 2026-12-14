@@ -1,15 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="arr-mcp — Sonarr + Radarr for AI agents over MCP" width="100%">
-</p>
-
-<p align="center">
-  <img src="assets/icon.svg" alt="" width="88">
-</p>
-
-<h1 align="center">arr-mcp</h1>
-
-<p align="center">
-  Sonarr + Radarr for AI agents over MCP.
+  <img src="assets/banner.svg" alt="arr-mcp: Sonarr + Radarr for AI agents over MCP" width="100%">
 </p>
 
 <p align="center">

@@ -1,41 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="arr-mcp icon">
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="arr-mcp">
   <title>arr-mcp</title>
   <defs>
-    <linearGradient id="icon-bg" x1="28" y1="12" x2="232" y2="248" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#1A2344"/>
-      <stop offset="0.55" stop-color="#2A2158"/>
-      <stop offset="1" stop-color="#123842"/>
+    <linearGradient id="a-bg" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#18203D" />
+      <stop offset="1" stop-color="#0A0F1F" />
     </linearGradient>
-    <linearGradient id="icon-gold" x1="40" y1="48" x2="150" y2="200" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFE7A3"/>
-      <stop offset="1" stop-color="#E59A12"/>
-    </linearGradient>
-    <linearGradient id="icon-link" x1="120" y1="128" x2="210" y2="128" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#F0B429"/>
-      <stop offset="1" stop-color="#3EE0C5"/>
+    <linearGradient id="a-hot" x1="56" y1="70" x2="170" y2="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFC53D" />
+      <stop offset="1" stop-color="#FF6A3D" />
     </linearGradient>
   </defs>
-  <rect width="256" height="256" rx="56" fill="url(#icon-bg)"/>
-  <rect x="10" y="10" width="236" height="236" rx="48" fill="none" stroke="#F7F4EF" stroke-opacity="0.14" stroke-width="2"/>
-  <g fill="none" stroke="url(#icon-gold)" stroke-width="11">
-    <circle cx="96" cy="128" r="52"/>
-  </g>
-  <circle cx="96" cy="128" r="16" fill="url(#icon-gold)"/>
-  <g fill="#12162A">
-    <circle cx="96" cy="86" r="6.5"/>
-    <circle cx="126" cy="98" r="6.5"/>
-    <circle cx="138" cy="128" r="6.5"/>
-    <circle cx="126" cy="158" r="6.5"/>
-    <circle cx="96" cy="170" r="6.5"/>
-    <circle cx="66" cy="158" r="6.5"/>
-    <circle cx="54" cy="128" r="6.5"/>
-    <circle cx="66" cy="98" r="6.5"/>
-  </g>
-  <path d="M150 128 H176" fill="none" stroke="url(#icon-link)" stroke-width="7" stroke-linecap="round"/>
-  <path d="M188 104 L214 132 L184 168" fill="none" stroke="#7EEDDC" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
-  <circle cx="188" cy="104" r="11" fill="#3EE0C5"/>
-  <circle cx="214" cy="132" r="13" fill="#9B8CFF"/>
-  <circle cx="184" cy="168" r="9" fill="#3EE0C5"/>
-  <circle cx="190" cy="100" r="3.5" fill="#EFFFFC"/>
-  <circle cx="210" cy="127" r="4" fill="#F4F1FF"/>
+  <rect width="256" height="256" rx="56" fill="url(#a-bg)" />
+  <rect x="8" y="8" width="240" height="240" rx="48" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2" />
+
+  <path d="M62 80 L62 176 L142 128 Z" fill="url(#a-hot)" stroke="url(#a-hot)" stroke-width="18" stroke-linejoin="round" />
+  <rect x="156" y="94" width="20" height="68" rx="7" fill="#F4F1EA" />
+  <rect x="176" y="106" width="32" height="12" rx="4" fill="#F4F1EA" />
+  <rect x="176" y="138" width="32" height="12" rx="4" fill="#F4F1EA" />
 </svg>
