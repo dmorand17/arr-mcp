@@ -9,6 +9,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
 from arr_mcp.api import (
+    DELETE,
     READ,
     WRITE,
     disk_space,
@@ -398,6 +399,48 @@ def register_sonarr(
                 "files": table_rows(
                     [episode_file_card(item, by_file.get(item.get("id"), [])) for item in page]
                 ),
+            }
+        )
+
+    @mcp.tool(annotations=DELETE)
+    async def sonarr_delete_episode_file(episode_file_id: int) -> dict[str, Any]:
+        """WRITE, DESTRUCTIVE: delete one episode file from disk through Sonarr.
+
+        Only call this after the user has named the file to delete. It
+        removes the video file (to Sonarr's recycle bin if one is set,
+        otherwise for good) and leaves the show and the episode in Sonarr.
+        The episode stays monitored, so Sonarr can download it again; lower
+        the size limit in Settings > Quality first, or turn monitoring off
+        with sonarr_set_monitored, if a smaller copy or none is wanted. The
+        result names the series, episode, size and path that were deleted.
+
+        Args:
+            episode_file_id: episodeFileId from sonarr_episode_files.
+        """
+        log_write("sonarr_delete_episode_file")
+        found = await client.get(f"/episodefile/{episode_file_id}")
+        if not isinstance(found, dict) or library_id(found) is None:
+            raise ToolError(f"Episode file {episode_file_id} is not in Sonarr")
+        episodes = await client.get("/episode", params={"episodeFileId": episode_file_id})
+        episodes = episodes if isinstance(episodes, list) else []
+        card = episode_file_card(found, [item for item in episodes if isinstance(item, dict)])
+        series_title = None
+        series_id = found.get("seriesId")
+        if isinstance(series_id, int) and series_id > 0:
+            try:
+                series = await client.get(f"/series/{series_id}")
+            except ToolError:
+                series = None
+            if isinstance(series, dict):
+                series_title = series.get("title")
+        await client.delete(f"/episodefile/{episode_file_id}")
+        return drop_none(
+            {
+                "deleted": True,
+                "series": series_title,
+                **card,
+                "seriesId": series_id,
+                "note": "The episode stays monitored, so Sonarr may download it again.",
             }
         )
 

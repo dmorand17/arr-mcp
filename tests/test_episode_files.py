@@ -145,3 +145,39 @@ def test_runtime_and_episode_span_helpers():
     assert episode_span([{"episodeNumber": 4}], 3) == "S03E04"
     assert episode_span([{"episodeNumber": 2}, {"episodeNumber": 1}], 1) == "S01E01-E02"
     assert episode_span([], 1) is None
+
+
+async def test_delete_episode_file_reports_what_it_removed():
+    with respx.mock() as router:
+        router.get(f"{SONARR}/episodefile/12").mock(return_value=httpx.Response(200, json=FILES[1]))
+        episodes = router.get(f"{SONARR}/episode").mock(
+            return_value=httpx.Response(200, json=EPISODES[1:3])
+        )
+        router.get(f"{SONARR}/series/207").mock(return_value=httpx.Response(200, json=SERIES[0]))
+        removed = router.delete(f"{SONARR}/episodefile/12").mock(return_value=httpx.Response(200))
+        async with Client(server_for(radarr=None)) as client:
+            data = await tool_data(client, "sonarr_delete_episode_file", {"episode_file_id": 12})
+    assert episodes.calls[0].request.url.params["episodeFileId"] == "12"
+    assert removed.call_count == 1
+    assert data["deleted"] is True
+    assert data["series"] == "The Sopranos"
+    assert data["episode"] == "S01E02-E03"
+    assert data["sizeGiB"] == 8.0
+    assert data["episodeFileId"] == 12
+    assert "monitored" in data["note"]
+
+
+async def test_delete_episode_file_refuses_an_unknown_id_and_deletes_nothing():
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{SONARR}/episodefile/99").mock(
+            return_value=httpx.Response(404, json={"message": "NotFound"})
+        )
+        removed = router.delete(url__regex=rf"{SONARR}/episodefile/\d+").mock(
+            return_value=httpx.Response(200)
+        )
+        async with Client(server_for(radarr=None)) as client:
+            result = await client.call_tool(
+                "sonarr_delete_episode_file", {"episode_file_id": 99}, raise_on_error=False
+            )
+    assert result.is_error
+    assert removed.call_count == 0
