@@ -31,6 +31,7 @@ from arr_mcp.formatting import (
     clamp_int,
     command_card,
     drop_none,
+    first_row,
     library_id,
     matches,
     movie_card,
@@ -155,7 +156,10 @@ def register_radarr(
             },
         )
         records, paging = page_records(payload)
-        return {**paging, "movies": table_rows([movie_release(item) for item in records])}
+        return {
+            **paging,
+            "movies": table_rows([movie_release(item) for item in records], first_row(paging)),
+        }
 
     @mcp.tool(annotations=READ)
     async def radarr_calendar(
@@ -246,7 +250,10 @@ def register_radarr(
             },
         )
         records, paging = page_records(payload)
-        return {**paging, "movies": table_rows([movie_card(item) for item in records])}
+        return {
+            **paging,
+            "movies": table_rows([movie_card(item) for item in records], first_row(paging)),
+        }
 
     @mcp.tool(annotations=WRITE)
     async def radarr_blocklist_and_search(queue_id: int, force: bool = False) -> dict[str, Any]:

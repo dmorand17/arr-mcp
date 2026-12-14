@@ -335,7 +335,8 @@ async def test_list_movies_rows_share_one_set_of_columns():
             listed = await tool_data(client, "radarr_list_movies")
     matrix, heat = listed["movies"]
     assert list(matrix) == list(heat)
-    assert list(matrix)[0] == "title"
+    assert list(matrix)[:2] == ["#", "title"]
+    assert (matrix["#"], heat["#"]) == (1, 2)
     assert heat["quality"] is None
     assert heat["sizeGiB"] is None
     assert heat["tmdbId"] == 949

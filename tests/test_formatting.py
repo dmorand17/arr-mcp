@@ -6,6 +6,7 @@ from fastmcp.exceptions import ToolError
 from arr_mcp.formatting import (
     choose_profile,
     choose_root,
+    first_row,
     movie_card,
     queue_card,
     series_card,
@@ -97,11 +98,19 @@ def test_table_rows_give_every_row_the_same_columns_in_order():
             {"title": "Up", "year": 2009, "sizeGiB": 1.5, "id": 3},
         ]
     )
-    assert [list(row) for row in rows] == [["title", "year", "quality", "sizeGiB", "id"]] * 3
+    assert [list(row) for row in rows] == [["#", "title", "year", "quality", "sizeGiB", "id"]] * 3
+    assert [row["#"] for row in rows] == [1, 2, 3]
     assert rows[0]["quality"] is None
     assert rows[1]["year"] is None
     assert rows[2]["sizeGiB"] == 1.5
     assert table_rows([]) == []
+
+
+def test_table_rows_number_from_start_and_pages_continue_the_count():
+    rows = table_rows([{"title": "Heat"}, {"title": "Up"}], start=21)
+    assert rows == [{"#": 21, "title": "Heat"}, {"#": 22, "title": "Up"}]
+    assert first_row({"page": 2, "pageSize": 20, "total": 45}) == 21
+    assert first_row({"page": 1, "pageSize": 20, "total": 3}) == 1
 
 
 def test_movie_rows_lead_with_the_title_and_end_with_ids():

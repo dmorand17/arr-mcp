@@ -40,7 +40,9 @@ from arr_mcp.formatting import (
     episode_code,
     episode_file_card,
     episode_import_card,
+    episode_span,
     file_minutes,
+    first_row,
     gib,
     history_moment,
     large_limit_bytes,
@@ -49,10 +51,13 @@ from arr_mcp.formatting import (
     missing_episode,
     page_records,
     profile_card,
+    quality_name,
+    release_card,
     season_card,
     series_card,
     series_lookup_card,
     table_rows,
+    truncate,
 )
 
 _MONITOR = {
@@ -105,6 +110,7 @@ async def _resolve_series(
 _FILE_SORTS = {"episode", "size"}
 _SERIES_SORTS = {"title", "size"}
 _SCAN_CONCURRENCY = 6
+_RELEASE_TIMEOUT = 120.0
 
 
 def _size_on_disk(series: dict[str, Any]) -> int:
@@ -246,7 +252,10 @@ def register_sonarr(
             },
         )
         records, paging = page_records(payload)
-        return {**paging, "episodes": table_rows([missing_episode(item) for item in records])}
+        return {
+            **paging,
+            "episodes": table_rows([missing_episode(item) for item in records], first_row(paging)),
+        }
 
     @mcp.tool(annotations=READ)
     async def sonarr_calendar(
@@ -623,6 +632,205 @@ def register_sonarr(
             "commandId": command.get("commandId"),
         }
 
+    async def _file_and_episodes(
+        episode_file_id: int,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        found = await client.get(f"/episodefile/{episode_file_id}")
+        if not isinstance(found, dict) or library_id(found) is None:
+            raise ToolError(f"Episode file {episode_file_id} is not in Sonarr")
+        held = await client.get("/episode", params={"episodeFileId": episode_file_id})
+        return found, [item for item in held or [] if isinstance(item, dict)]
+
+    @mcp.tool(annotations=READ)
+    async def sonarr_episode_releases(
+        episode_file_id: int | None = None,
+        episode_id: int | None = None,
+        gib_per_hour: float = DEFAULT_GIB_PER_HOUR,
+        max_size_gib: float | None = None,
+        include_larger: bool = False,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Read-only. Releases the indexers offer for one episode, with sizes.
+
+        Answers "is there a smaller copy of this episode to download". Pass
+        episode_file_id (from sonarr_episode_files or
+        sonarr_large_episode_files) to replace a file on disk, or episode_id
+        for an episode with no file; not both. Sonarr searches its indexers,
+        which can take a minute. Grabs nothing. By default only releases
+        under the large limit are listed: gib_per_hour per hour of runtime
+        (4 GiB for an hour, 2 GiB for 30 minutes), or max_size_gib as one
+        flat size. Season packs are left out. Rows come best first by
+        Sonarr's quality ranking, then custom format score, then seeders,
+        and each has the release name, size in GiB, GiB per hour, quality,
+        protocol, indexer, seeders, age in days and Sonarr's first reason
+        for not grabbing it on its own. Hand the guid and indexerId of the
+        row the user picks to sonarr_grab_release soon after: Sonarr only
+        keeps search results for a short while.
+
+        Args:
+            episode_file_id: The file to find a smaller copy of.
+            episode_id: An episode id, for an episode with no file.
+            gib_per_hour: GiB per hour of runtime under which a release fits. Default 4.
+            max_size_gib: A flat size in GiB instead, such as 3.
+            include_larger: Also list releases over the limit, after the ones that fit.
+            limit: Most releases to return. Default 25, at most 100.
+        """
+        if (episode_file_id is None) == (episode_id is None):
+            raise ToolError("Pass exactly one of episode_file_id or episode_id")
+        if gib_per_hour is None or gib_per_hour <= 0:
+            raise ToolError("gib_per_hour must be more than 0")
+        if max_size_gib is not None and max_size_gib <= 0:
+            raise ToolError("max_size_gib must be more than 0")
+        capped = clamp_int(limit, default=25, upper=100, label="limit")
+        current = None
+        if episode_file_id is not None:
+            current, episodes = await _file_and_episodes(episode_file_id)
+        else:
+            episode = await client.get(f"/episode/{episode_id}")
+            if not isinstance(episode, dict) or library_id(episode) is None:
+                raise ToolError(f"Episode {episode_id} is not in Sonarr")
+            episodes = [episode]
+        episodes.sort(key=lambda item: item.get("episodeNumber") or 0)
+        if not episodes or library_id(episodes[0]) is None:
+            raise ToolError("Sonarr named no episode for that file")
+        first = episodes[0]
+        series_id = first.get("seriesId") or (current or {}).get("seriesId")
+        series: dict[str, Any] = {}
+        if isinstance(series_id, int) and series_id > 0:
+            try:
+                fetched = await client.get(f"/series/{series_id}")
+            except ToolError:
+                fetched = None
+            series = fetched if isinstance(fetched, dict) else {}
+        if current is not None:
+            minutes = file_minutes(current, episodes, series.get("runtime"))
+        else:
+            runtime = first.get("runtime")
+            minutes = runtime if isinstance(runtime, int) and runtime > 0 else None
+            if minutes is None and isinstance(series.get("runtime"), int):
+                minutes = series["runtime"] or None
+        limit_bytes = (
+            max_size_gib * 1024**3
+            if max_size_gib is not None
+            else large_limit_bytes(minutes, gib_per_hour)
+        )
+        found = as_dicts(
+            await client.get(
+                "/release", params={"episodeId": library_id(first)}, timeout=_RELEASE_TIMEOUT
+            ),
+            "Releases",
+        )
+        singles = [item for item in found if not item.get("fullSeason")]
+        cards = [(item, release_card(item, limit_bytes, minutes)) for item in singles]
+        fitting = [pair for pair in cards if pair[1].get("fits")]
+        kept = cards if include_larger else fitting
+
+        def rank(pair: tuple[dict[str, Any], dict[str, Any]]) -> tuple[Any, ...]:
+            item, card = pair
+            return (
+                not card.get("fits"),
+                -(item.get("qualityWeight") or 0),
+                -(item.get("customFormatScore") or 0),
+                -(item.get("seeders") or 0),
+                -(item.get("size") or 0),
+            )
+
+        kept.sort(key=rank)
+        page = kept[:capped]
+        result = drop_none(
+            {
+                "series": series.get("title"),
+                "episode": episode_span(episodes, first.get("seasonNumber")),
+                "title": " / ".join(str(e["title"]) for e in episodes if e.get("title")) or None,
+                "runtimeMinutes": minutes,
+                "limitGiB": gib(limit_bytes),
+                "current": (
+                    {
+                        key: value
+                        for key, value in episode_file_card(
+                            current, episodes, series.get("runtime"), gib_per_hour
+                        ).items()
+                        if key in {"sizeGiB", "gibPerHour", "quality", "episodeFileId"}
+                    }
+                    if current is not None
+                    else None
+                ),
+                "releasesFound": len(found),
+                "seasonPacksSkipped": (len(found) - len(singles)) or None,
+                "fitting": len(fitting),
+                "returned": len(page),
+                "truncated": len(page) < len(kept),
+                "releases": table_rows([card for _, card in page]),
+            }
+        )
+        if not fitting:
+            result["note"] = (
+                "No release under the limit right now. Sonarr can be asked again later."
+            )
+        return result
+
+    @mcp.tool(annotations=DELETE)
+    async def sonarr_grab_release(
+        guid: str, indexer_id: int, replace_episode_file_id: int | None = None
+    ) -> dict[str, Any]:
+        """WRITE, DESTRUCTIVE with replace_episode_file_id: download one release the user picked.
+
+        Only call this for a release the user has chosen from
+        sonarr_episode_releases, passing that row's guid and indexerId. Sonarr
+        sends it to the download client. Sonarr usually will not import a
+        smaller copy over a file it ranks as good or better, so to replace a
+        large file pass replace_episode_file_id as well: once Sonarr accepts
+        the grab, that file is deleted (to Sonarr's recycle bin if one is
+        set, otherwise for good) so the new copy can import in its place.
+        If the download then fails, the episode has no file until another
+        one comes in. Nothing is deleted when the grab fails, or when Sonarr
+        says the release is for other episodes than the file holds.
+
+        Args:
+            guid: guid of the release, from sonarr_episode_releases.
+            indexer_id: indexerId of the release, from sonarr_episode_releases.
+            replace_episode_file_id: The large file this release replaces.
+        """
+        log_write("sonarr_grab_release")
+        if not guid or not guid.strip():
+            raise ToolError("guid is required")
+        old: dict[str, Any] | None = None
+        old_episodes: list[dict[str, Any]] = []
+        if replace_episode_file_id is not None:
+            old, old_episodes = await _file_and_episodes(replace_episode_file_id)
+        grabbed = await client.post("/release", json={"guid": guid, "indexerId": indexer_id})
+        grabbed = grabbed if isinstance(grabbed, dict) else {}
+        result: dict[str, Any] = {
+            "grabbed": True,
+            **drop_none(
+                {
+                    "release": truncate(grabbed.get("title"), 120),
+                    "sizeGiB": gib(grabbed.get("size")) if grabbed.get("size") else None,
+                    "quality": quality_name(grabbed),
+                    "indexer": grabbed.get("indexer"),
+                    "protocol": grabbed.get("protocol"),
+                }
+            ),
+        }
+        if old is None:
+            return result
+        old_ids = {library_id(item) for item in old_episodes} - {None}
+        new_ids = {value for value in grabbed.get("episodeIds") or [] if isinstance(value, int)} | {
+            item.get("id")
+            for item in grabbed.get("mappedEpisodeInfo") or []
+            if isinstance(item, dict) and isinstance(item.get("id"), int)
+        }
+        card = episode_file_card(old, old_episodes)
+        if old_ids and new_ids and not (old_ids & new_ids):
+            return {
+                **result,
+                "replaced": False,
+                "kept": card,
+                "note": "Sonarr says this release is for other episodes, so the file was kept.",
+            }
+        await client.delete(f"/episodefile/{replace_episode_file_id}")
+        return {**result, "replaced": True, "deleted": card}
+
     @mcp.tool(annotations=READ)
     async def sonarr_cutoff_unmet(
         page: int | None = None, page_size: int | None = None
@@ -639,7 +847,10 @@ def register_sonarr(
             },
         )
         records, paging = page_records(payload)
-        return {**paging, "episodes": table_rows([cutoff_episode(item) for item in records])}
+        return {
+            **paging,
+            "episodes": table_rows([cutoff_episode(item) for item in records], first_row(paging)),
+        }
 
     @mcp.tool(annotations=WRITE)
     async def sonarr_blocklist_and_search(queue_id: int, force: bool = False) -> dict[str, Any]:

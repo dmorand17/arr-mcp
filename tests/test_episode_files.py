@@ -79,6 +79,7 @@ async def test_episode_files_lists_every_file_in_episode_order():
     assert [row["episode"] for row in data["files"]] == ["S01E01", "S01E02-E03", "S02E01"]
     first, double, third = data["files"]
     assert first == {
+        "#": 1,
         "episode": "S01E01",
         "title": "Pilot",
         "runtimeMinutes": 60,
