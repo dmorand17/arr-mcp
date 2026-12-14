@@ -27,6 +27,7 @@ from arr_mcp.api import (
 from arr_mcp.auth.identity import log_write
 from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
+    DEFAULT_GIB_PER_HOUR,
     as_dicts,
     calendar_episode,
     calendar_range,
@@ -39,8 +40,10 @@ from arr_mcp.formatting import (
     episode_code,
     episode_file_card,
     episode_import_card,
+    file_minutes,
     gib,
     history_moment,
+    large_limit_bytes,
     library_id,
     matches,
     missing_episode,
@@ -358,15 +361,20 @@ def register_sonarr(
         season_number: int | None = None,
         sort: str = "episode",
         limit: int | None = None,
+        large_only: bool = False,
+        gib_per_hour: float = DEFAULT_GIB_PER_HOUR,
     ) -> dict[str, Any]:
         """Read-only. One show's episode files on disk with size, runtime and quality.
 
-        Answers "which episodes are the biggest" or "which are over 5 GB".
-        Pass show (a title or part of one, matched like sonarr_series_detail)
-        or series_id, not both. Each row has the episode code, title, runtime
-        in minutes, size in GiB (the unit Sonarr shows as GB), GiB per hour,
-        quality, resolution, video codec and release group. A file that holds
-        two episodes is one row, such as S01E01-E02.
+        Answers "which episodes of this show are large" (large_only=true) or
+        "which are over 5 GB" (min_size_gib=5). Pass show (a title or part of
+        one, matched like sonarr_series_detail) or series_id, not both. Each
+        row has the episode code, title, runtime in minutes, size in GiB (the
+        unit Sonarr shows as GB), GiB per hour, a large flag, quality,
+        resolution, video codec and release group. A file is large at
+        gib_per_hour per hour of runtime: by default 4 GiB for an hour-long
+        episode and 2 GiB for a 30-minute one. A file that holds two episodes
+        is one row, such as S01E01-E02.
 
         Args:
             show: Series title, such as The Sopranos.
@@ -375,12 +383,16 @@ def register_sonarr(
             season_number: Only this season, such as 2.
             sort: episode (season and episode order) or size (largest first).
             limit: Most files to return. Default 100, at most 500.
+            large_only: Only files that count as large.
+            gib_per_hour: GiB per hour of runtime at which a file counts as large. Default 4.
         """
         order = (sort or "episode").strip().casefold()
         if order not in _FILE_SORTS:
             raise ToolError("sort must be episode or size")
         if min_size_gib is not None and min_size_gib < 0:
             raise ToolError("min_size_gib cannot be negative")
+        if gib_per_hour is None or gib_per_hour <= 0:
+            raise ToolError("gib_per_hour must be more than 0")
         capped = clamp_int(limit, default=100, upper=500, label="limit")
         series = await _resolve_series(client, show, series_id)
         found_id = library_id(series)
@@ -395,11 +407,21 @@ def register_sonarr(
             int(item["size"]) for item in files if isinstance(item.get("size"), int | float)
         )
         threshold = None if min_size_gib is None else min_size_gib * 1024**3
+        runtime = series.get("runtime")
+        cards = {
+            id(item): episode_file_card(
+                item, by_file.get(item.get("id"), []), runtime, gib_per_hour
+            )
+            for item in files
+        }
         kept = [
             item
             for item in files
-            if threshold is None
-            or (isinstance(item.get("size"), int | float) and item["size"] >= threshold)
+            if (
+                threshold is None
+                or (isinstance(item.get("size"), int | float) and item["size"] >= threshold)
+            )
+            and (not large_only or cards[id(item)].get("large"))
         ]
         if order == "size":
             kept.sort(key=lambda item: -(item.get("size") or 0))
@@ -421,87 +443,121 @@ def register_sonarr(
                 "seriesId": found_id,
                 "seasonNumber": season_number,
                 "minSizeGiB": min_size_gib,
+                "largeGiBPerHour": gib_per_hour,
+                "largeOnly": large_only or None,
                 "fileCount": len(files),
+                "largeCount": sum(1 for card in cards.values() if card.get("large")),
                 "totalSizeGiB": gib(total_bytes) if files else None,
                 "matched": len(kept),
                 "returned": len(page),
                 "truncated": len(page) < len(kept),
-                "files": table_rows(
-                    [episode_file_card(item, by_file.get(item.get("id"), [])) for item in page]
-                ),
+                "files": table_rows([cards[id(item)] for item in page]),
             }
         )
 
     @mcp.tool(annotations=READ)
     async def sonarr_large_episode_files(
-        min_size_gib: float = 5, limit: int | None = None
+        gib_per_hour: float = DEFAULT_GIB_PER_HOUR,
+        min_size_gib: float | None = None,
+        limit: int | None = None,
     ) -> dict[str, Any]:
-        """Read-only. Episode files across the whole library at or over a size, largest first.
+        """Read-only. Large episode files across the whole library, largest first.
 
-        Answers "do I have any large episode files". Looks only at shows
-        whose total size on disk could hold such a file, so it stays quick
-        on a big library. Each row has the series, episode code, title,
-        runtime, size in GiB, GiB per hour, quality and episodeFileId. Use
-        sonarr_episode_files for every file of one show.
+        Answers "do I have any large episode files". By default a file is
+        large at 4 GiB per hour of runtime: 4 GiB for an hour-long episode,
+        2 GiB for a 30-minute one. Runtime comes from the file, else the
+        episode, else the series; a file with none counts as an hour. Pass
+        min_size_gib for one flat size instead. Shows whose total size on
+        disk could not hold a large file are skipped, so it stays quick on a
+        big library. Each row has the series, episode code, title, runtime,
+        size in GiB (Sonarr's GB), GiB per hour, quality and episodeFileId.
+        Use sonarr_episode_files for every file of one show.
 
         Args:
-            min_size_gib: Smallest file to list, in GiB (Sonarr's GB). Default 5.
+            gib_per_hour: GiB per hour of runtime at which a file counts as large. Default 4.
+            min_size_gib: A flat size in GiB instead, such as 5.
             limit: Most files to return. Default 50, at most 500.
         """
-        if min_size_gib is None or min_size_gib <= 0:
+        if gib_per_hour is None or gib_per_hour <= 0:
+            raise ToolError("gib_per_hour must be more than 0")
+        if min_size_gib is not None and min_size_gib <= 0:
             raise ToolError("min_size_gib must be more than 0")
         capped = clamp_int(limit, default=50, upper=500, label="limit")
-        threshold = min_size_gib * 1024**3
+        flat = None if min_size_gib is None else min_size_gib * 1024**3
+
+        def floor_for(show: dict[str, Any]) -> float:
+            # The smallest file that could count as large in this show. Half the
+            # series runtime leaves room for short episodes and specials.
+            if flat is not None:
+                return flat
+            runtime = show.get("runtime")
+            if isinstance(runtime, int) and runtime > 0:
+                return large_limit_bytes(max(runtime // 2, 1), gib_per_hour)
+            return 1
+
         series = as_dicts(await client.get("/series"), "Series")
         candidates = [
             item
             for item in series
-            if library_id(item) is not None and _size_on_disk(item) >= threshold
+            if library_id(item) is not None and _size_on_disk(item) >= floor_for(item)
         ]
         gate = asyncio.Semaphore(_SCAN_CONCURRENCY)
 
         async def big_files(show: dict[str, Any]) -> list[dict[str, Any]]:
             show_id = library_id(show)
+            floor = floor_for(show)
             async with gate:
                 files = as_dicts(
                     await client.get("/episodefile", params={"seriesId": show_id}),
                     "Episode files",
                 )
-                big = [
+                sized = [
                     item
                     for item in files
-                    if isinstance(item.get("size"), int | float) and item["size"] >= threshold
+                    if isinstance(item.get("size"), int | float) and item["size"] >= floor
                 ]
-                if not big:
+                if not sized:
                     return []
                 episodes = as_dicts(
                     await client.get("/episode", params={"seriesId": show_id}), "Episodes"
                 )
             by_file = _files_by_episode(episodes)
-            return [
-                {
-                    "series": show.get("title"),
-                    **episode_file_card(item, by_file.get(item.get("id"), [])),
-                    "seriesId": show_id,
-                    "_size": item["size"],
-                }
-                for item in big
-            ]
+            rows: list[dict[str, Any]] = []
+            for item in sized:
+                held = by_file.get(item.get("id"), [])
+                if flat is None:
+                    minutes = file_minutes(item, held, show.get("runtime"))
+                    if item["size"] < large_limit_bytes(minutes, gib_per_hour):
+                        continue
+                card = episode_file_card(item, held, show.get("runtime"), gib_per_hour)
+                card.pop("large", None)
+                rows.append(
+                    {
+                        "series": show.get("title"),
+                        **card,
+                        "seriesId": show_id,
+                        "_size": item["size"],
+                    }
+                )
+            return rows
 
         found = [row for rows in await asyncio.gather(*map(big_files, candidates)) for row in rows]
         found.sort(key=lambda row: -row["_size"])
         page = found[:capped]
         total_bytes = sum(row.pop("_size") for row in found)
-        return {
-            "minSizeGiB": min_size_gib,
-            "seriesScanned": len(candidates),
-            "seriesInLibrary": len(series),
-            "matched": len(found),
-            "matchedSizeGiB": gib(total_bytes),
-            "returned": len(page),
-            "truncated": len(page) < len(found),
-            "files": table_rows(page),
-        }
+        return drop_none(
+            {
+                "largeGiBPerHour": gib_per_hour if flat is None else None,
+                "minSizeGiB": min_size_gib,
+                "seriesScanned": len(candidates),
+                "seriesInLibrary": len(series),
+                "matched": len(found),
+                "matchedSizeGiB": gib(total_bytes),
+                "returned": len(page),
+                "truncated": len(page) < len(found),
+                "files": table_rows(page),
+            }
+        )
 
     @mcp.tool(annotations=DELETE)
     async def sonarr_delete_episode_file(

@@ -84,6 +84,7 @@ async def test_episode_files_lists_every_file_in_episode_order():
         "runtimeMinutes": 60,
         "sizeGiB": 2.5,
         "gibPerHour": 2.5,
+        "large": False,
         "quality": "Bluray-1080p",
         "resolution": "1920x1080",
         "videoCodec": "x265",
@@ -91,6 +92,9 @@ async def test_episode_files_lists_every_file_in_episode_order():
         "relativePath": "Season 01/The Sopranos - S01E01.mkv",
         "episodeFileId": 11,
     }
+    assert data["largeCount"] == 2
+    assert double["large"] is True
+    assert third["large"] is True
     assert double["title"] == "46 Long / Denial"
     assert double["gibPerHour"] == 8.0
     assert third["runtimeMinutes"] == 50
@@ -194,7 +198,14 @@ LIBRARY = [
     {
         "id": 3,
         "title": "The Wire",
-        "statistics": {"sizeOnDisk": int(3 * GIB), "episodeFileCount": 2},
+        "runtime": 60,
+        "statistics": {"sizeOnDisk": int(1 * GIB), "episodeFileCount": 2},
+    },
+    {
+        "id": 5,
+        "title": "Seinfeld",
+        "runtime": 30,
+        "statistics": {"sizeOnDisk": int(4 * GIB), "episodeFileCount": 2},
     },
     {
         "id": 4,
@@ -205,6 +216,32 @@ LIBRARY = [
 BAND_FILES = [
     {"id": 41, "seriesId": 4, "seasonNumber": 1, "size": int(9 * GIB)},
     {"id": 42, "seriesId": 4, "seasonNumber": 1, "size": int(1 * GIB)},
+]
+SEINFELD_FILES = [
+    {
+        "id": 51,
+        "seriesId": 5,
+        "seasonNumber": 1,
+        "size": int(2.5 * GIB),
+        "mediaInfo": {"runTime": "0:30:00"},
+    },
+    {
+        "id": 52,
+        "seriesId": 5,
+        "seasonNumber": 1,
+        "size": int(1.5 * GIB),
+        "mediaInfo": {"runTime": "0:30:00"},
+    },
+]
+SEINFELD_EPISODES = [
+    {"id": 501, "seasonNumber": 1, "episodeNumber": 1, "title": "Pilot", "episodeFileId": 51},
+    {
+        "id": 502,
+        "seasonNumber": 1,
+        "episodeNumber": 2,
+        "title": "Male Unbonding",
+        "episodeFileId": 52,
+    },
 ]
 BAND_EPISODES = [
     {"id": 401, "seasonNumber": 1, "episodeNumber": 1, "title": "Currahee", "episodeFileId": 41},
@@ -222,37 +259,65 @@ async def test_list_series_ranks_shows_by_space_on_disk():
     assert [row["title"] for row in data["series"]] == [
         "Band of Brothers",
         "The Sopranos",
+        "Seinfeld",
         "The Wire",
     ]
     assert data["series"][0]["sizeGiB"] == 30.0
     assert data["series"][0]["averageEpisodeGiB"] == 10.0
-    assert data["matchedSizeGiB"] == 48.5
+    assert data["matchedSizeGiB"] == 50.5
     assert bad.is_error
 
 
-async def test_large_episode_files_scans_only_shows_that_could_hold_one():
+def _mock_library(router):
+    router.get(f"{SONARR}/series").mock(return_value=httpx.Response(200, json=LIBRARY))
+    files = {"207": FILES, "4": BAND_FILES, "5": SEINFELD_FILES}
+    episodes = {"207": EPISODES, "4": BAND_EPISODES, "5": SEINFELD_EPISODES}
+    scanned = router.get(f"{SONARR}/episodefile").mock(
+        side_effect=lambda request: httpx.Response(200, json=files[request.url.params["seriesId"]])
+    )
+    router.get(f"{SONARR}/episode").mock(
+        side_effect=lambda request: httpx.Response(
+            200, json=episodes[request.url.params["seriesId"]]
+        )
+    )
+    return scanned
+
+
+async def test_large_episode_files_default_is_4_gib_an_hour_scaled_by_runtime():
     with respx.mock() as router:
-        router.get(f"{SONARR}/series").mock(return_value=httpx.Response(200, json=LIBRARY))
+        scanned = _mock_library(router)
+        async with Client(server_for(radarr=None)) as client:
+            data = await tool_data(client, "sonarr_large_episode_files")
+            bad = await client.call_tool(
+                "sonarr_large_episode_files", {"gib_per_hour": 0}, raise_on_error=False
+            )
+    ids = sorted(call.request.url.params["seriesId"] for call in scanned.calls)
+    assert ids == ["207", "4", "5"]
+    assert data["largeGiBPerHour"] == 4.0
+    assert data["seriesScanned"] == 3
+    assert data["seriesInLibrary"] == 4
+    assert [(row["series"], row["episode"], row["sizeGiB"]) for row in data["files"]] == [
+        ("Band of Brothers", "S01E01", 9.0),
+        ("The Sopranos", "S01E02-E03", 8.0),
+        ("The Sopranos", "S02E01", 5.0),
+        ("Seinfeld", "S01E01", 2.5),
+    ]
+    assert data["files"][3]["runtimeMinutes"] == 30
+    assert "large" not in data["files"][0]
+    assert data["files"][0]["episodeFileId"] == 41
+    assert data["files"][0]["seriesId"] == 4
+    assert bad.is_error
 
-        def files_for(request):
-            series_id = request.url.params["seriesId"]
-            return httpx.Response(200, json={"207": FILES, "4": BAND_FILES}[series_id])
 
-        def episodes_for(request):
-            series_id = request.url.params["seriesId"]
-            return httpx.Response(200, json={"207": EPISODES, "4": BAND_EPISODES}[series_id])
-
-        files = router.get(f"{SONARR}/episodefile").mock(side_effect=files_for)
-        router.get(f"{SONARR}/episode").mock(side_effect=episodes_for)
+async def test_large_episode_files_takes_a_flat_size_instead():
+    with respx.mock(assert_all_called=False) as router:
+        scanned = _mock_library(router)
         async with Client(server_for(radarr=None)) as client:
             data = await tool_data(client, "sonarr_large_episode_files", {"min_size_gib": 5})
-            bad = await client.call_tool(
-                "sonarr_large_episode_files", {"min_size_gib": 0}, raise_on_error=False
-            )
-    scanned = sorted(call.request.url.params["seriesId"] for call in files.calls)
-    assert scanned == ["207", "4"]
-    assert data["seriesScanned"] == 2
-    assert data["seriesInLibrary"] == 3
+    ids = sorted(call.request.url.params["seriesId"] for call in scanned.calls)
+    assert ids == ["207", "4"]
+    assert data["minSizeGiB"] == 5
+    assert "largeGiBPerHour" not in data
     assert data["matched"] == 3
     assert data["matchedSizeGiB"] == 22.0
     assert [(row["series"], row["episode"]) for row in data["files"]] == [
@@ -260,9 +325,22 @@ async def test_large_episode_files_scans_only_shows_that_could_hold_one():
         ("The Sopranos", "S01E02-E03"),
         ("The Sopranos", "S02E01"),
     ]
-    assert data["files"][0]["episodeFileId"] == 41
-    assert data["files"][0]["seriesId"] == 4
-    assert bad.is_error
+
+
+async def test_episode_files_large_only_uses_the_per_hour_rule():
+    with respx.mock(assert_all_called=False) as router:
+        _mock(router)
+        async with Client(server_for(radarr=None)) as client:
+            data = await tool_data(
+                client, "sonarr_episode_files", {"series_id": 207, "large_only": True}
+            )
+            stricter = await tool_data(
+                client,
+                "sonarr_episode_files",
+                {"series_id": 207, "large_only": True, "gib_per_hour": 7},
+            )
+    assert [row["episode"] for row in data["files"]] == ["S01E02-E03", "S02E01"]
+    assert [row["episode"] for row in stricter["files"]] == ["S01E02-E03"]
 
 
 async def test_delete_episode_file_can_queue_a_redownload():

@@ -704,8 +704,34 @@ def episode_span(episodes: list[dict[str, Any]], season: int | None) -> str | No
     return f"{first}-E{numbers[-1]:02d}"
 
 
+DEFAULT_GIB_PER_HOUR = 4.0
+"""An episode counts as large at 4 GiB per hour of runtime: 4 for an hour, 2 for 30 minutes."""
+
+
+def file_minutes(
+    episode_file: dict[str, Any],
+    episodes: list[dict[str, Any]],
+    series_runtime: Any = None,
+) -> int | None:
+    """Runtime of a file: its own media info, else the episode's, else the series' runtime."""
+    media = episode_file.get("mediaInfo") if isinstance(episode_file.get("mediaInfo"), dict) else {}
+    ordered = sorted(episodes, key=lambda item: item.get("episodeNumber") or 0)
+    fallback = ordered[0].get("runtime") if ordered else None
+    if not (isinstance(fallback, int) and fallback > 0):
+        fallback = series_runtime
+    return runtime_minutes(media, fallback)
+
+
+def large_limit_bytes(minutes: int | None, gib_per_hour: float = DEFAULT_GIB_PER_HOUR) -> float:
+    """The size at which a file of this runtime counts as large. No runtime counts as an hour."""
+    return gib_per_hour * ((minutes or 60) / 60) * 1024**3
+
+
 def episode_file_card(
-    episode_file: dict[str, Any], episodes: list[dict[str, Any]]
+    episode_file: dict[str, Any],
+    episodes: list[dict[str, Any]],
+    series_runtime: Any = None,
+    gib_per_hour: float = DEFAULT_GIB_PER_HOUR,
 ) -> dict[str, Any]:
     """One episode file with the episodes it holds, its size and what is in it."""
     media = episode_file.get("mediaInfo") if isinstance(episode_file.get("mediaInfo"), dict) else {}
@@ -713,13 +739,15 @@ def episode_file_card(
     season = episode_file.get("seasonNumber")
     if season is None and ordered:
         season = ordered[0].get("seasonNumber")
-    fallback = ordered[0].get("runtime") if ordered else None
-    minutes = runtime_minutes(media, fallback)
+    minutes = file_minutes(episode_file, ordered, series_runtime)
     size = episode_file.get("size")
     size_gib = gib(size) if isinstance(size, int | float) and size > 0 else None
     per_hour = None
     if size_gib is not None and minutes:
         per_hour = round(size_gib * 60 / minutes, 2)
+    large = None
+    if isinstance(size, int | float) and size > 0:
+        large = size >= large_limit_bytes(minutes, gib_per_hour)
     titles = [str(item.get("title")) for item in ordered if item.get("title")]
     return drop_none(
         {
@@ -728,6 +756,7 @@ def episode_file_card(
             "runtimeMinutes": minutes,
             "sizeGiB": size_gib,
             "gibPerHour": per_hour,
+            "large": large,
             "quality": quality_name(episode_file),
             "resolution": media.get("resolution"),
             "videoCodec": media.get("videoCodec"),
