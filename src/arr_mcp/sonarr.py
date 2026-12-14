@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
@@ -99,6 +100,23 @@ async def _resolve_series(
 
 
 _FILE_SORTS = {"episode", "size"}
+_SERIES_SORTS = {"title", "size"}
+_SCAN_CONCURRENCY = 6
+
+
+def _size_on_disk(series: dict[str, Any]) -> int:
+    stats = series.get("statistics") if isinstance(series.get("statistics"), dict) else {}
+    size = stats.get("sizeOnDisk")
+    return int(size) if isinstance(size, int | float) and size > 0 else 0
+
+
+def _files_by_episode(episodes: list[dict[str, Any]]) -> dict[int, list[dict[str, Any]]]:
+    by_file: dict[int, list[dict[str, Any]]] = {}
+    for item in episodes:
+        file_id = item.get("episodeFileId")
+        if isinstance(file_id, int) and file_id > 0:
+            by_file.setdefault(file_id, []).append(item)
+    return by_file
 
 
 def _is_missing(episode: dict[str, Any], now: datetime) -> bool:
@@ -136,16 +154,32 @@ def register_sonarr(
 
     @mcp.tool(annotations=READ)
     async def sonarr_list_series(
-        query: str | None = None, limit: int | None = None
+        query: str | None = None, limit: int | None = None, sort: str = "title"
     ) -> dict[str, Any]:
-        """Read-only. List series already in Sonarr. Filter with a title fragment or a tvdb id."""
+        """Read-only. List series already in Sonarr. Filter with a title fragment or a tvdb id.
+
+        Answers "which shows take up the most space" with sort=size, which
+        puts the largest first. Each row has the size on disk and the average
+        size of one episode file in GiB.
+
+        Args:
+            query: Title fragment, tvdb id or Sonarr id.
+            limit: Most series to return. Default 40, at most 100.
+            sort: title (Sonarr's order) or size (largest on disk first).
+        """
+        order = (sort or "title").strip().casefold()
+        if order not in _SERIES_SORTS:
+            raise ToolError("sort must be title or size")
         capped = clamp_int(limit, default=40, upper=100, label="limit")
         series = as_dicts(await client.get("/series"), "Series")
         matched = [item for item in series if matches(item, query, ("title",), ("tvdbId", "id"))]
+        if order == "size":
+            matched.sort(key=lambda item: -_size_on_disk(item))
         page = matched[:capped]
         return {
             "total": len(series),
             "matched": len(matched),
+            "matchedSizeGiB": gib(sum(_size_on_disk(item) for item in matched)),
             "returned": len(page),
             "truncated": len(page) < len(matched),
             "series": table_rows([series_card(item) for item in page]),
@@ -354,11 +388,7 @@ def register_sonarr(
             await client.get("/episodefile", params={"seriesId": found_id}), "Episode files"
         )
         episodes = as_dicts(await client.get("/episode", params={"seriesId": found_id}), "Episodes")
-        by_file: dict[int, list[dict[str, Any]]] = {}
-        for item in episodes:
-            file_id = item.get("episodeFileId")
-            if isinstance(file_id, int) and file_id > 0:
-                by_file.setdefault(file_id, []).append(item)
+        by_file = _files_by_episode(episodes)
         if season_number is not None:
             files = [item for item in files if item.get("seasonNumber") == season_number]
         total_bytes = sum(
@@ -402,20 +432,96 @@ def register_sonarr(
             }
         )
 
+    @mcp.tool(annotations=READ)
+    async def sonarr_large_episode_files(
+        min_size_gib: float = 5, limit: int | None = None
+    ) -> dict[str, Any]:
+        """Read-only. Episode files across the whole library at or over a size, largest first.
+
+        Answers "do I have any large episode files". Looks only at shows
+        whose total size on disk could hold such a file, so it stays quick
+        on a big library. Each row has the series, episode code, title,
+        runtime, size in GiB, GiB per hour, quality and episodeFileId. Use
+        sonarr_episode_files for every file of one show.
+
+        Args:
+            min_size_gib: Smallest file to list, in GiB (Sonarr's GB). Default 5.
+            limit: Most files to return. Default 50, at most 500.
+        """
+        if min_size_gib is None or min_size_gib <= 0:
+            raise ToolError("min_size_gib must be more than 0")
+        capped = clamp_int(limit, default=50, upper=500, label="limit")
+        threshold = min_size_gib * 1024**3
+        series = as_dicts(await client.get("/series"), "Series")
+        candidates = [
+            item
+            for item in series
+            if library_id(item) is not None and _size_on_disk(item) >= threshold
+        ]
+        gate = asyncio.Semaphore(_SCAN_CONCURRENCY)
+
+        async def big_files(show: dict[str, Any]) -> list[dict[str, Any]]:
+            show_id = library_id(show)
+            async with gate:
+                files = as_dicts(
+                    await client.get("/episodefile", params={"seriesId": show_id}),
+                    "Episode files",
+                )
+                big = [
+                    item
+                    for item in files
+                    if isinstance(item.get("size"), int | float) and item["size"] >= threshold
+                ]
+                if not big:
+                    return []
+                episodes = as_dicts(
+                    await client.get("/episode", params={"seriesId": show_id}), "Episodes"
+                )
+            by_file = _files_by_episode(episodes)
+            return [
+                {
+                    "series": show.get("title"),
+                    **episode_file_card(item, by_file.get(item.get("id"), [])),
+                    "seriesId": show_id,
+                    "_size": item["size"],
+                }
+                for item in big
+            ]
+
+        found = [row for rows in await asyncio.gather(*map(big_files, candidates)) for row in rows]
+        found.sort(key=lambda row: -row["_size"])
+        page = found[:capped]
+        total_bytes = sum(row.pop("_size") for row in found)
+        return {
+            "minSizeGiB": min_size_gib,
+            "seriesScanned": len(candidates),
+            "seriesInLibrary": len(series),
+            "matched": len(found),
+            "matchedSizeGiB": gib(total_bytes),
+            "returned": len(page),
+            "truncated": len(page) < len(found),
+            "files": table_rows(page),
+        }
+
     @mcp.tool(annotations=DELETE)
-    async def sonarr_delete_episode_file(episode_file_id: int) -> dict[str, Any]:
+    async def sonarr_delete_episode_file(
+        episode_file_id: int, search_after: bool = False
+    ) -> dict[str, Any]:
         """WRITE, DESTRUCTIVE: delete one episode file from disk through Sonarr.
 
         Only call this after the user has named the file to delete. It
         removes the video file (to Sonarr's recycle bin if one is set,
         otherwise for good) and leaves the show and the episode in Sonarr.
-        The episode stays monitored, so Sonarr can download it again; lower
-        the size limit in Settings > Quality first, or turn monitoring off
-        with sonarr_set_monitored, if a smaller copy or none is wanted. The
-        result names the series, episode, size and path that were deleted.
+        The episode stays monitored. To re-download a smaller copy, pass
+        search_after=true, which queues a search for the episode once the
+        file is gone; Sonarr can grab a big release again unless the size
+        limits in Settings > Quality rule it out. The result names the
+        series, episode, size and path that were deleted.
 
         Args:
-            episode_file_id: episodeFileId from sonarr_episode_files.
+            episode_file_id: episodeFileId from sonarr_episode_files or
+                sonarr_large_episode_files.
+            search_after: Queue a search for the episode after the delete.
         """
         log_write("sonarr_delete_episode_file")
         found = await client.get(f"/episodefile/{episode_file_id}")
@@ -434,15 +540,32 @@ def register_sonarr(
             if isinstance(series, dict):
                 series_title = series.get("title")
         await client.delete(f"/episodefile/{episode_file_id}")
-        return drop_none(
+        result = drop_none(
             {
                 "deleted": True,
                 "series": series_title,
                 **card,
                 "seriesId": series_id,
-                "note": "The episode stays monitored, so Sonarr may download it again.",
             }
         )
+        episode_ids = sorted(
+            {item["id"] for item in episodes if isinstance(item, dict) and library_id(item)}
+        )
+        if not search_after:
+            result["note"] = "The episode stays monitored, so Sonarr may download it again."
+            return result
+        if not episode_ids:
+            return {**result, "searchQueued": False, "note": "Sonarr named no episodes to search"}
+        queued = await client.post(
+            "/command", json={"name": "EpisodeSearch", "episodeIds": episode_ids}
+        )
+        command = command_card(queued if isinstance(queued, dict) else {})
+        return {
+            **result,
+            "searchQueued": True,
+            "episodeIds": episode_ids,
+            "commandId": command.get("commandId"),
+        }
 
     @mcp.tool(annotations=READ)
     async def sonarr_cutoff_unmet(

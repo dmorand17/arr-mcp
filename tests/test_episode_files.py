@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import respx
 from fastmcp import Client
@@ -181,3 +183,109 @@ async def test_delete_episode_file_refuses_an_unknown_id_and_deletes_nothing():
             )
     assert result.is_error
     assert removed.call_count == 0
+
+
+LIBRARY = [
+    {
+        "id": 207,
+        "title": "The Sopranos",
+        "statistics": {"sizeOnDisk": int(15.5 * GIB), "episodeFileCount": 3},
+    },
+    {
+        "id": 3,
+        "title": "The Wire",
+        "statistics": {"sizeOnDisk": int(3 * GIB), "episodeFileCount": 2},
+    },
+    {
+        "id": 4,
+        "title": "Band of Brothers",
+        "statistics": {"sizeOnDisk": int(30 * GIB), "episodeFileCount": 3},
+    },
+]
+BAND_FILES = [
+    {"id": 41, "seriesId": 4, "seasonNumber": 1, "size": int(9 * GIB)},
+    {"id": 42, "seriesId": 4, "seasonNumber": 1, "size": int(1 * GIB)},
+]
+BAND_EPISODES = [
+    {"id": 401, "seasonNumber": 1, "episodeNumber": 1, "title": "Currahee", "episodeFileId": 41},
+]
+
+
+async def test_list_series_ranks_shows_by_space_on_disk():
+    with respx.mock() as router:
+        router.get(f"{SONARR}/series").mock(return_value=httpx.Response(200, json=LIBRARY))
+        async with Client(server_for(radarr=None)) as client:
+            data = await tool_data(client, "sonarr_list_series", {"sort": "size"})
+            bad = await client.call_tool(
+                "sonarr_list_series", {"sort": "big"}, raise_on_error=False
+            )
+    assert [row["title"] for row in data["series"]] == [
+        "Band of Brothers",
+        "The Sopranos",
+        "The Wire",
+    ]
+    assert data["series"][0]["sizeGiB"] == 30.0
+    assert data["series"][0]["averageEpisodeGiB"] == 10.0
+    assert data["matchedSizeGiB"] == 48.5
+    assert bad.is_error
+
+
+async def test_large_episode_files_scans_only_shows_that_could_hold_one():
+    with respx.mock() as router:
+        router.get(f"{SONARR}/series").mock(return_value=httpx.Response(200, json=LIBRARY))
+
+        def files_for(request):
+            series_id = request.url.params["seriesId"]
+            return httpx.Response(200, json={"207": FILES, "4": BAND_FILES}[series_id])
+
+        def episodes_for(request):
+            series_id = request.url.params["seriesId"]
+            return httpx.Response(200, json={"207": EPISODES, "4": BAND_EPISODES}[series_id])
+
+        files = router.get(f"{SONARR}/episodefile").mock(side_effect=files_for)
+        router.get(f"{SONARR}/episode").mock(side_effect=episodes_for)
+        async with Client(server_for(radarr=None)) as client:
+            data = await tool_data(client, "sonarr_large_episode_files", {"min_size_gib": 5})
+            bad = await client.call_tool(
+                "sonarr_large_episode_files", {"min_size_gib": 0}, raise_on_error=False
+            )
+    scanned = sorted(call.request.url.params["seriesId"] for call in files.calls)
+    assert scanned == ["207", "4"]
+    assert data["seriesScanned"] == 2
+    assert data["seriesInLibrary"] == 3
+    assert data["matched"] == 3
+    assert data["matchedSizeGiB"] == 22.0
+    assert [(row["series"], row["episode"]) for row in data["files"]] == [
+        ("Band of Brothers", "S01E01"),
+        ("The Sopranos", "S01E02-E03"),
+        ("The Sopranos", "S02E01"),
+    ]
+    assert data["files"][0]["episodeFileId"] == 41
+    assert data["files"][0]["seriesId"] == 4
+    assert bad.is_error
+
+
+async def test_delete_episode_file_can_queue_a_redownload():
+    with respx.mock() as router:
+        router.get(f"{SONARR}/episodefile/12").mock(return_value=httpx.Response(200, json=FILES[1]))
+        router.get(f"{SONARR}/episode").mock(return_value=httpx.Response(200, json=EPISODES[1:3]))
+        router.get(f"{SONARR}/series/207").mock(return_value=httpx.Response(200, json=SERIES[0]))
+        removed = router.delete(f"{SONARR}/episodefile/12").mock(return_value=httpx.Response(200))
+        command = router.post(f"{SONARR}/command").mock(
+            return_value=httpx.Response(201, json={"id": 77, "name": "EpisodeSearch"})
+        )
+        async with Client(server_for(radarr=None)) as client:
+            data = await tool_data(
+                client,
+                "sonarr_delete_episode_file",
+                {"episode_file_id": 12, "search_after": True},
+            )
+    assert removed.call_count == 1
+    assert json.loads(command.calls[0].request.content) == {
+        "name": "EpisodeSearch",
+        "episodeIds": [2, 3],
+    }
+    assert data["deleted"] is True
+    assert data["searchQueued"] is True
+    assert data["episodeIds"] == [2, 3]
+    assert data["commandId"] == 77

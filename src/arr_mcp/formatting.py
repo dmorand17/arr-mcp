@@ -26,6 +26,15 @@ def gib(num: int | float | None) -> float | None:
     return round(float(num) / 1024**3, 2)
 
 
+def average_gib(total: Any, count: Any) -> float | None:
+    """Average size of one file in GiB, or None without a size or a file count."""
+    if not isinstance(total, int | float) or not isinstance(count, int) or count < 1:
+        return None
+    if total <= 0:
+        return None
+    return gib(total / count)
+
+
 def episode_code(season: int | None, episode: int | None) -> str | None:
     if season is None or episode is None:
         return None
@@ -387,6 +396,9 @@ def series_card(series: dict[str, Any]) -> dict[str, Any]:
             "episodeCount": stats.get("episodeCount"),
             "percentOfEpisodes": stats.get("percentOfEpisodes"),
             "sizeGiB": gib(stats.get("sizeOnDisk")),
+            "averageEpisodeGiB": average_gib(
+                stats.get("sizeOnDisk"), stats.get("episodeFileCount")
+            ),
             "qualityProfileId": series.get("qualityProfileId"),
             "path": series.get("path"),
             "id": series.get("id"),

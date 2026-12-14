@@ -65,6 +65,7 @@ async def test_registered_tools_mark_writes_and_skip_radarr():
         "sonarr_series_detail",
         "sonarr_episode_files",
         "sonarr_delete_episode_file",
+        "sonarr_large_episode_files",
         "sonarr_cutoff_unmet",
         "sonarr_blocklist_and_search",
         "sonarr_set_monitored",

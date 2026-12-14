@@ -46,7 +46,7 @@ When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFA
 | Sonarr | Radarr | Access | What it does |
 | --- | --- | --- | --- |
 | `sonarr_status` | `radarr_status` | Read | Version and health checks |
-| `sonarr_list_series` | `radarr_list_movies` | Read | Library, with optional title or tvdb/tmdb id filter |
+| `sonarr_list_series` | `radarr_list_movies` | Read | Library, with optional title or tvdb/tmdb id filter; `sort=size` ranks shows by space on disk |
 | `sonarr_lookup_series` | `radarr_lookup_movie` | Read | Search by name, returns `tvdbId` / `tmdbId` |
 | `sonarr_list_quality_profiles` | `radarr_list_quality_profiles` | Read | Quality profile ids and names |
 | `sonarr_list_root_folders` | `radarr_list_root_folders` | Read | Root folders and free space |
@@ -59,12 +59,13 @@ When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFA
 | `sonarr_cutoff_unmet` | `radarr_cutoff_unmet` | Read | Titles with a file below the profile's cutoff |
 | `sonarr_series_detail` | | Read | One show's seasons, counts and missing episodes, by name or id |
 | `sonarr_episode_files` | | Read | One show's episode files with size, runtime and quality; filter by minimum size or season, sort by size |
+| `sonarr_large_episode_files` | | Read | Episode files across the whole library at or over a size (default 5 GiB), largest first |
 | `sonarr_add_series` | `radarr_add_movie` | **Write** | Add by `tvdb_id` / `tmdb_id` or `imdb_id` |
 | `sonarr_search` | `radarr_search` | **Write** | Queue a series/episode or movie search |
 | `sonarr_search_missing` | | **Write** | Search the missing episodes of one show, by name |
 | `sonarr_blocklist_and_search` | `radarr_blocklist_and_search` | **Write** | Remove one stuck download, blocklist it, search again |
 | `sonarr_set_monitored` | `radarr_set_monitored` | **Write** | Turn monitoring on or off for a series, a season or a movie |
-| `sonarr_delete_episode_file` | | **Write, destructive** | Delete one episode file from disk by `episodeFileId` |
+| `sonarr_delete_episode_file` | | **Write, destructive** | Delete one episode file from disk by `episodeFileId`; `search_after` queues a re-download |
 
 ## 🔌 Clients
 
