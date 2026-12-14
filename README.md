@@ -39,7 +39,7 @@ Clients connect to `https://mcp.example.com` with `Authorization: Bearer <MCP_AU
 
 ## 🛠️ Tools
 
-Write tools add a title, queue a search, turn monitoring on or off, replace one stuck download (remove it from the queue and download client, blocklist the release, search again), or delete one episode file. Everything else is read-only. `sonarr_delete_episode_file` is the only tool that deletes from disk: it removes one episode file by id (to Sonarr's recycle bin if one is set) and is marked destructive so clients can ask before running it. No tool deletes titles from the library, and there are no settings or indexer tools. If only one app is configured, only its tools are registered.
+Write tools add a title, queue a search, turn monitoring on or off, replace one stuck download (remove it from the queue and download client, blocklist the release, search again), delete one episode file, or download one release you picked. Everything else is read-only. `sonarr_delete_episode_file` and `sonarr_grab_release` with `replace_episode_file_id` are the only tools that delete from disk: each removes one episode file by id (to Sonarr's recycle bin if one is set) and both are marked destructive so clients can ask before running them. List results are numbered in a `#` column so you can refer to a row by number. No tool deletes titles from the library, and there are no settings or indexer tools. If only one app is configured, only its tools are registered.
 
 When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFAULT_ROOT_FOLDER` are used if set. Otherwise a single quality profile or root folder is used as-is, and otherwise the server picks a profile named like `HD-1080p` or `Any`, and the root folder with the most free space. Adding does not start a search unless you set `search_for_missing` or `search_for_movie`. Movies are added with minimum availability `released` unless you pass `announced` or `inCinemas`.
 
@@ -66,6 +66,8 @@ When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFA
 | `sonarr_blocklist_and_search` | `radarr_blocklist_and_search` | **Write** | Remove one stuck download, blocklist it, search again |
 | `sonarr_set_monitored` | `radarr_set_monitored` | **Write** | Turn monitoring on or off for a series, a season or a movie |
 | `sonarr_delete_episode_file` | | **Write, destructive** | Delete one episode file from disk by `episodeFileId`; `search_after` queues a re-download |
+| `sonarr_episode_releases` | | Read | Releases the indexers offer for one episode, with sizes. By default lists only those under the large limit, best quality first, so you can pick a smaller copy |
+| `sonarr_grab_release` | | **Write, destructive** | Download the release you picked by `guid` and `indexerId`; `replace_episode_file_id` deletes the large file once Sonarr accepts the grab, so the smaller copy imports in its place |
 
 ## 🔌 Clients
 

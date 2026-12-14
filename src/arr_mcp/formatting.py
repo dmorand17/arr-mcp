@@ -54,12 +54,14 @@ def drop_none(item: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in item.items() if value is not None}
 
 
-def table_rows(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Give every row in a list the same keys, in the same order.
+def table_rows(cards: list[dict[str, Any]], start: int = 1) -> list[dict[str, Any]]:
+    """Number the rows and give every row the same keys, in the same order.
 
-    Cards drop empty fields, so one movie may have a quality and the next may
-    not. A client laying the list out as a table needs one set of columns, so
-    fill the gaps with None and keep each card's own key order.
+    Each row opens with "#", its place in the list counted from start, so the
+    user can name a row by number. Cards drop empty fields, so one movie may
+    have a quality and the next may not. A client laying the list out as a
+    table needs one set of columns, so fill the gaps with None and keep each
+    card's own key order.
     """
     order: list[str] = []
     for card in cards:
@@ -73,7 +75,15 @@ def table_rows(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 order.append(key)
             else:
                 order.insert(order.index(following), key)
-    return [{key: card.get(key) for key in order} for card in cards]
+    return [
+        {"#": number, **{key: card.get(key) for key in order if key != "#"}}
+        for number, card in enumerate(cards, start=start)
+    ]
+
+
+def first_row(paging: dict[str, int]) -> int:
+    """The number of the first row on a page of a paged list."""
+    return (max(paging.get("page", 1), 1) - 1) * max(paging.get("pageSize", 0), 0) + 1
 
 
 def as_dicts(payload: Any, label: str) -> list[dict[str, Any]]:
@@ -764,5 +774,45 @@ def episode_file_card(
             "dateAdded": episode_file.get("dateAdded"),
             "relativePath": episode_file.get("relativePath"),
             "episodeFileId": episode_file.get("id"),
+        }
+    )
+
+
+def release_rejection(release: dict[str, Any]) -> str | None:
+    """The first reason Sonarr gives for not grabbing a release on its own."""
+    for item in release.get("rejections") or []:
+        text = item if isinstance(item, str) else None
+        if isinstance(item, dict):
+            text = item.get("reason") or item.get("message")
+        if text:
+            return truncate(str(text), 120)
+    return None
+
+
+def release_card(
+    release: dict[str, Any], limit_bytes: float, minutes: int | None
+) -> dict[str, Any]:
+    """One release an indexer offers, with its size against the large limit."""
+    size = release.get("size")
+    size_ok = isinstance(size, int | float) and size > 0
+    per_hour = None
+    if size_ok and minutes:
+        per_hour = round(float(size) / 1024**3 * 60 / minutes, 2)
+    score = release.get("customFormatScore")
+    return drop_none(
+        {
+            "release": truncate(release.get("title"), 120),
+            "sizeGiB": gib(size) if size_ok else None,
+            "gibPerHour": per_hour,
+            "fits": (size < limit_bytes) if size_ok else None,
+            "quality": quality_name(release),
+            "protocol": release.get("protocol"),
+            "indexer": release.get("indexer"),
+            "seeders": release.get("seeders") if release.get("protocol") == "torrent" else None,
+            "ageDays": release.get("age"),
+            "customFormatScore": score if isinstance(score, int) and score else None,
+            "rejection": release_rejection(release),
+            "guid": release.get("guid"),
+            "indexerId": release.get("indexerId"),
         }
     )

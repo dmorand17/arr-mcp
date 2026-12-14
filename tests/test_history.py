@@ -53,6 +53,7 @@ async def test_radarr_history_lists_a_days_imports_newest_first():
     assert [item["title"] for item in data["imports"]] == ["Late", "Early"]
     late = data["imports"][0]
     assert late == {
+        "#": 1,
         "movieId": 2,
         "title": "Late",
         "year": 2026,
@@ -153,6 +154,7 @@ async def test_sonarr_history_lists_episode_imports():
     assert params["includeEpisode"] == "true"
     assert data["imports"] == [
         {
+            "#": 1,
             "seriesId": 7,
             "series": "Show",
             "episodeId": 70,

@@ -12,6 +12,7 @@ from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
     as_dicts,
     disk_card,
+    first_row,
     history_moment,
     history_window,
     is_stuck,
@@ -89,7 +90,7 @@ async def download_queue(
     payload = await client.get("/queue", params=params)
     records, paging = page_records(payload)
     cards = [queue_card(record, parent_key=parent_key) for record in records]
-    return {**paging, "records": table_rows(cards)}
+    return {**paging, "records": table_rows(cards, first_row(paging))}
 
 
 # downloadFolderImported is 3 in both Radarr's and Sonarr's history event enums.

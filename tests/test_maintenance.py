@@ -30,6 +30,7 @@ async def test_disk_space_matches_folders_to_disks_and_flags_low_space():
             data = await tool_data(client, "radarr_disk_space")
     big, small = data["rootFolders"]
     assert big == {
+        "#": 1,
         "path": "/mnt/big/movies",
         "accessible": True,
         "disk": "/mnt/big",
@@ -51,7 +52,7 @@ async def test_disk_space_still_reports_folders_when_diskspace_fails():
         router.get(f"{SONARR}/diskspace").mock(return_value=httpx.Response(500))
         async with Client(server_for(radarr=None)) as client:
             data = await tool_data(client, "sonarr_disk_space")
-    assert data["rootFolders"] == [{"path": "/tv", "freeGiB": 100.0, "low": False}]
+    assert data["rootFolders"] == [{"#": 1, "path": "/tv", "freeGiB": 100.0, "low": False}]
     assert "diskSpaceError" in data
 
 
@@ -251,6 +252,7 @@ async def test_series_detail_by_name_or_id():
     assert by_name["missingCount"] == 1
     assert by_name["seasons"] == [
         {
+            "#": 1,
             "seasonNumber": 0,
             "monitored": False,
             "episodeFileCount": None,
@@ -261,6 +263,7 @@ async def test_series_detail_by_name_or_id():
             "missing": None,
         },
         {
+            "#": 2,
             "seasonNumber": 1,
             "monitored": True,
             "episodeFileCount": 1,
@@ -391,6 +394,7 @@ async def test_cutoff_unmet_for_both_apps():
     assert radarr["total"] == 1
     assert radarr["movies"][0]["quality"] == "DVD"
     assert sonarr["episodes"][0] == {
+        "#": 1,
         "id": 2,
         "seriesId": 2,
         "series": "The Wire",

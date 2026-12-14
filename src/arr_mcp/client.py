@@ -64,12 +64,13 @@ class ArrClient:
         *,
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> Any:
         headers = {"X-Api-Key": self._api_key, "Accept": "application/json"}
         url = self._url(path)
         try:
             async with httpx.AsyncClient(
-                timeout=self._timeout,
+                timeout=max(self._timeout, timeout or 0),
                 follow_redirects=False,
                 headers=headers,
             ) as http:
@@ -94,8 +95,11 @@ class ArrClient:
         except Exception:
             raise ToolError(f"{self.app} returned a non-JSON response") from None
 
-    async def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        return await self._request("GET", path, params=params)
+    async def get(
+        self, path: str, params: dict[str, Any] | None = None, timeout: float | None = None
+    ) -> Any:
+        """GET a path. timeout raises the client's own timeout for one slow call."""
+        return await self._request("GET", path, params=params, timeout=timeout)
 
     async def post(self, path: str, json: dict[str, Any]) -> Any:
         return await self._request("POST", path, json=json)
