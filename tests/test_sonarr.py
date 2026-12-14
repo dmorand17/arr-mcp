@@ -63,6 +63,9 @@ async def test_registered_tools_mark_writes_and_skip_radarr():
         "sonarr_disk_space",
         "sonarr_stuck_downloads",
         "sonarr_series_detail",
+        "sonarr_episode_files",
+        "sonarr_delete_episode_file",
+        "sonarr_large_episode_files",
         "sonarr_cutoff_unmet",
         "sonarr_blocklist_and_search",
         "sonarr_set_monitored",
@@ -78,6 +81,10 @@ async def test_registered_tools_mark_writes_and_skip_radarr():
         assert by_name[name].description.startswith("WRITE:")
         assert by_name[name].annotations.read_only_hint is False
         assert by_name[name].annotations.destructive_hint is False
+    delete = by_name["sonarr_delete_episode_file"]
+    assert delete.description.startswith("WRITE, DESTRUCTIVE:")
+    assert delete.annotations.read_only_hint is False
+    assert delete.annotations.destructive_hint is True
     assert by_name["sonarr_status"].description.startswith("Read-only")
     assert by_name["sonarr_status"].annotations.read_only_hint is True
 

@@ -39,14 +39,14 @@ Clients connect to `https://mcp.example.com` with `Authorization: Bearer <MCP_AU
 
 ## 🛠️ Tools
 
-Write tools add a title, queue a search, turn monitoring on or off, or replace one stuck download (remove it from the queue and download client, blocklist the release, search again). Everything else is read-only. No tool deletes titles or files from the library, and there are no settings or indexer tools. If only one app is configured, only its tools are registered.
+Write tools add a title, queue a search, turn monitoring on or off, replace one stuck download (remove it from the queue and download client, blocklist the release, search again), or delete one episode file. Everything else is read-only. `sonarr_delete_episode_file` is the only tool that deletes from disk: it removes one episode file by id (to Sonarr's recycle bin if one is set) and is marked destructive so clients can ask before running it. No tool deletes titles from the library, and there are no settings or indexer tools. If only one app is configured, only its tools are registered.
 
 When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFAULT_ROOT_FOLDER` are used if set. Otherwise a single quality profile or root folder is used as-is, and otherwise the server picks a profile named like `HD-1080p` or `Any`, and the root folder with the most free space. Adding does not start a search unless you set `search_for_missing` or `search_for_movie`. Movies are added with minimum availability `released` unless you pass `announced` or `inCinemas`.
 
 | Sonarr | Radarr | Access | What it does |
 | --- | --- | --- | --- |
 | `sonarr_status` | `radarr_status` | Read | Version and health checks |
-| `sonarr_list_series` | `radarr_list_movies` | Read | Library, with optional title or tvdb/tmdb id filter |
+| `sonarr_list_series` | `radarr_list_movies` | Read | Library, with optional title or tvdb/tmdb id filter; `sort=size` ranks shows by space on disk |
 | `sonarr_lookup_series` | `radarr_lookup_movie` | Read | Search by name, returns `tvdbId` / `tmdbId` |
 | `sonarr_list_quality_profiles` | `radarr_list_quality_profiles` | Read | Quality profile ids and names |
 | `sonarr_list_root_folders` | `radarr_list_root_folders` | Read | Root folders and free space |
@@ -58,11 +58,14 @@ When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFA
 | `sonarr_stuck_downloads` | `radarr_stuck_downloads` | Read | Queue items with a warning, import error or failure |
 | `sonarr_cutoff_unmet` | `radarr_cutoff_unmet` | Read | Titles with a file below the profile's cutoff |
 | `sonarr_series_detail` | | Read | One show's seasons, counts and missing episodes, by name or id |
+| `sonarr_episode_files` | | Read | One show's episode files with size, runtime, quality and a large flag; filter to large files, a minimum size or a season, sort by size |
+| `sonarr_large_episode_files` | | Read | Large episode files across the whole library, largest first. Large means 4 GiB per hour of runtime by default (2 GiB for a 30-minute episode), or a flat `min_size_gib` |
 | `sonarr_add_series` | `radarr_add_movie` | **Write** | Add by `tvdb_id` / `tmdb_id` or `imdb_id` |
 | `sonarr_search` | `radarr_search` | **Write** | Queue a series/episode or movie search |
 | `sonarr_search_missing` | | **Write** | Search the missing episodes of one show, by name |
 | `sonarr_blocklist_and_search` | `radarr_blocklist_and_search` | **Write** | Remove one stuck download, blocklist it, search again |
 | `sonarr_set_monitored` | `radarr_set_monitored` | **Write** | Turn monitoring on or off for a series, a season or a movie |
+| `sonarr_delete_episode_file` | | **Write, destructive** | Delete one episode file from disk by `episodeFileId`; `search_after` queues a re-download |
 
 ## 🔌 Clients
 

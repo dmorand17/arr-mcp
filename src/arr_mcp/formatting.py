@@ -26,6 +26,15 @@ def gib(num: int | float | None) -> float | None:
     return round(float(num) / 1024**3, 2)
 
 
+def average_gib(total: Any, count: Any) -> float | None:
+    """Average size of one file in GiB, or None without a size or a file count."""
+    if not isinstance(total, int | float) or not isinstance(count, int) or count < 1:
+        return None
+    if total <= 0:
+        return None
+    return gib(total / count)
+
+
 def episode_code(season: int | None, episode: int | None) -> str | None:
     if season is None or episode is None:
         return None
@@ -387,6 +396,9 @@ def series_card(series: dict[str, Any]) -> dict[str, Any]:
             "episodeCount": stats.get("episodeCount"),
             "percentOfEpisodes": stats.get("percentOfEpisodes"),
             "sizeGiB": gib(stats.get("sizeOnDisk")),
+            "averageEpisodeGiB": average_gib(
+                stats.get("sizeOnDisk"), stats.get("episodeFileCount")
+            ),
             "qualityProfileId": series.get("qualityProfileId"),
             "path": series.get("path"),
             "id": series.get("id"),
@@ -656,3 +668,101 @@ def cutoff_episode(episode: dict[str, Any]) -> dict[str, Any]:
         episode.get("episodeFile") if isinstance(episode.get("episodeFile"), dict) else None
     )
     return missing_episode(episode, quality=quality_name(episode_file))
+
+
+def runtime_minutes(media_info: dict[str, Any] | None, fallback: Any = None) -> int | None:
+    """Minutes from Sonarr's mediaInfo runTime ("1:02:03" or "57:23"), else the fallback."""
+    text = (media_info or {}).get("runTime")
+    if isinstance(text, str) and text.strip():
+        try:
+            parts = [float(part) for part in text.strip().split(":")]
+        except ValueError:
+            parts = []
+        if 1 < len(parts) <= 3:
+            seconds = 0.0
+            for part in parts:
+                seconds = seconds * 60 + part
+            if seconds > 0:
+                return round(seconds / 60)
+    if isinstance(fallback, int) and fallback > 0:
+        return fallback
+    return None
+
+
+def episode_span(episodes: list[dict[str, Any]], season: int | None) -> str | None:
+    """S01E01, or S01E01-E02 for a file that holds more than one episode."""
+    numbers = sorted(
+        int(item["episodeNumber"])
+        for item in episodes
+        if isinstance(item.get("episodeNumber"), int)
+    )
+    if season is None or not numbers:
+        return None
+    first = episode_code(season, numbers[0])
+    if len(numbers) == 1 or numbers[-1] == numbers[0]:
+        return first
+    return f"{first}-E{numbers[-1]:02d}"
+
+
+DEFAULT_GIB_PER_HOUR = 4.0
+"""An episode counts as large at 4 GiB per hour of runtime: 4 for an hour, 2 for 30 minutes."""
+
+
+def file_minutes(
+    episode_file: dict[str, Any],
+    episodes: list[dict[str, Any]],
+    series_runtime: Any = None,
+) -> int | None:
+    """Runtime of a file: its own media info, else the episode's, else the series' runtime."""
+    media = episode_file.get("mediaInfo") if isinstance(episode_file.get("mediaInfo"), dict) else {}
+    ordered = sorted(episodes, key=lambda item: item.get("episodeNumber") or 0)
+    fallback = ordered[0].get("runtime") if ordered else None
+    if not (isinstance(fallback, int) and fallback > 0):
+        fallback = series_runtime
+    return runtime_minutes(media, fallback)
+
+
+def large_limit_bytes(minutes: int | None, gib_per_hour: float = DEFAULT_GIB_PER_HOUR) -> float:
+    """The size at which a file of this runtime counts as large. No runtime counts as an hour."""
+    return gib_per_hour * ((minutes or 60) / 60) * 1024**3
+
+
+def episode_file_card(
+    episode_file: dict[str, Any],
+    episodes: list[dict[str, Any]],
+    series_runtime: Any = None,
+    gib_per_hour: float = DEFAULT_GIB_PER_HOUR,
+) -> dict[str, Any]:
+    """One episode file with the episodes it holds, its size and what is in it."""
+    media = episode_file.get("mediaInfo") if isinstance(episode_file.get("mediaInfo"), dict) else {}
+    ordered = sorted(episodes, key=lambda item: item.get("episodeNumber") or 0)
+    season = episode_file.get("seasonNumber")
+    if season is None and ordered:
+        season = ordered[0].get("seasonNumber")
+    minutes = file_minutes(episode_file, ordered, series_runtime)
+    size = episode_file.get("size")
+    size_gib = gib(size) if isinstance(size, int | float) and size > 0 else None
+    per_hour = None
+    if size_gib is not None and minutes:
+        per_hour = round(size_gib * 60 / minutes, 2)
+    large = None
+    if isinstance(size, int | float) and size > 0:
+        large = size >= large_limit_bytes(minutes, gib_per_hour)
+    titles = [str(item.get("title")) for item in ordered if item.get("title")]
+    return drop_none(
+        {
+            "episode": episode_span(ordered, season),
+            "title": " / ".join(titles) or None,
+            "runtimeMinutes": minutes,
+            "sizeGiB": size_gib,
+            "gibPerHour": per_hour,
+            "large": large,
+            "quality": quality_name(episode_file),
+            "resolution": media.get("resolution"),
+            "videoCodec": media.get("videoCodec"),
+            "releaseGroup": episode_file.get("releaseGroup") or None,
+            "dateAdded": episode_file.get("dateAdded"),
+            "relativePath": episode_file.get("relativePath"),
+            "episodeFileId": episode_file.get("id"),
+        }
+    )
