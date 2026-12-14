@@ -112,6 +112,17 @@ Add to `claude_desktop_config.json` (`~/Library/Application Support/Claude/` on 
 
 claude.ai custom connectors need OAuth. Set `MCP_OAUTH_PROVIDER` to `github` or `google` and follow [docs/oauth-github.md](docs/oauth-github.md) or [docs/oauth-google.md](docs/oauth-google.md). Only allowlisted users get in, and the bearer token keeps working. One process runs one provider (FastMCP `GitHubProvider` or `GoogleProvider`), and client registrations live in an encrypted store on a persistent volume.
 
+## 📜 Logs
+
+Each tool call writes one line to stderr (`docker logs arr-mcp`), with the tool name, its arguments, how long it took, whether it worked, and who called it:
+
+```
+2026-12-14 20:58:01,234 INFO arr_mcp.tools tool sonarr_episode_files args={"large_only":true,"show":"The Sopranos"} ok 0.84s identity=owner via bearer
+2026-12-14 20:58:09,512 WARNING arr_mcp.tools tool sonarr_delete_episode_file args={"episode_file_id":99} error=ToolError: Sonarr returned HTTP 404: HTTP 404 0.12s identity=owner via bearer
+```
+
+Arguments are cut at 300 characters. Write tools also log a `write` line with the caller.
+
 ## 🔒 Security
 
 - HTTP mode refuses to start (exit 2) without `MCP_AUTH_TOKEN`, and returns 401 to any request without a valid credential.
