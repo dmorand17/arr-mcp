@@ -58,6 +58,7 @@ When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFA
 | `sonarr_stuck_downloads` | `radarr_stuck_downloads` | Read | Queue items with a warning, import error or failure |
 | `sonarr_cutoff_unmet` | `radarr_cutoff_unmet` | Read | Titles with a file below the profile's cutoff |
 | `sonarr_series_detail` | | Read | One show's seasons, counts and missing episodes, by name or id |
+| `sonarr_episode_files` | | Read | One show's episode files with size, runtime and quality; filter by minimum size or season, sort by size |
 | `sonarr_add_series` | `radarr_add_movie` | **Write** | Add by `tvdb_id` / `tmdb_id` or `imdb_id` |
 | `sonarr_search` | `radarr_search` | **Write** | Queue a series/episode or movie search |
 | `sonarr_search_missing` | | **Write** | Search the missing episodes of one show, by name |

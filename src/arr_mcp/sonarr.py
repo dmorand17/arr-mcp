@@ -35,7 +35,9 @@ from arr_mcp.formatting import (
     cutoff_episode,
     drop_none,
     episode_code,
+    episode_file_card,
     episode_import_card,
+    gib,
     history_moment,
     library_id,
     matches,
@@ -79,6 +81,23 @@ def _pick_series(series: list[dict[str, Any]], show: str) -> dict[str, Any]:
     raise ToolError(
         f"{len(pool)} series match {show.strip()!r}: {options}{more}. Use the full title."
     )
+
+
+async def _resolve_series(
+    client: ArrClient, show: str | None, series_id: int | None
+) -> dict[str, Any]:
+    """Find one series by name or by id. Exactly one of the two must be given."""
+    if (series_id is None) == (show is None or not show.strip()):
+        raise ToolError("Pass exactly one of show or series_id")
+    if series_id is not None:
+        series = await client.get(f"/series/{series_id}")
+        if not isinstance(series, dict) or library_id(series) is None:
+            raise ToolError(f"Series {series_id} is not in Sonarr")
+        return series
+    return _pick_series(as_dicts(await client.get("/series"), "Series"), show or "")
+
+
+_FILE_SORTS = {"episode", "size"}
 
 
 def _is_missing(episode: dict[str, Any], now: datetime) -> bool:
@@ -277,14 +296,7 @@ def register_sonarr(
         Pass show (a title or part of one, matched like sonarr_search_missing)
         or series_id, not both. Missing means monitored, aired and no file.
         """
-        if (series_id is None) == (show is None or not show.strip()):
-            raise ToolError("Pass exactly one of show or series_id")
-        if series_id is not None:
-            series = await client.get(f"/series/{series_id}")
-            if not isinstance(series, dict) or library_id(series) is None:
-                raise ToolError(f"Series {series_id} is not in Sonarr")
-        else:
-            series = _pick_series(as_dicts(await client.get("/series"), "Series"), show or "")
+        series = await _resolve_series(client, show, series_id)
         found_id = library_id(series)
         episodes = as_dicts(await client.get("/episode", params={"seriesId": found_id}), "Episodes")
         missing = _missing_codes(episodes, datetime.now(UTC))
@@ -302,6 +314,92 @@ def register_sonarr(
                 ]
             ),
         }
+
+    @mcp.tool(annotations=READ)
+    async def sonarr_episode_files(
+        show: str | None = None,
+        series_id: int | None = None,
+        min_size_gib: float | None = None,
+        season_number: int | None = None,
+        sort: str = "episode",
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Read-only. One show's episode files on disk with size, runtime and quality.
+
+        Answers "which episodes are the biggest" or "which are over 5 GB".
+        Pass show (a title or part of one, matched like sonarr_series_detail)
+        or series_id, not both. Each row has the episode code, title, runtime
+        in minutes, size in GiB (the unit Sonarr shows as GB), GiB per hour,
+        quality, resolution, video codec and release group. A file that holds
+        two episodes is one row, such as S01E01-E02.
+
+        Args:
+            show: Series title, such as The Sopranos.
+            series_id: Sonarr series id from sonarr_list_series.
+            min_size_gib: Only files at least this big, such as 5.
+            season_number: Only this season, such as 2.
+            sort: episode (season and episode order) or size (largest first).
+            limit: Most files to return. Default 100, at most 500.
+        """
+        order = (sort or "episode").strip().casefold()
+        if order not in _FILE_SORTS:
+            raise ToolError("sort must be episode or size")
+        if min_size_gib is not None and min_size_gib < 0:
+            raise ToolError("min_size_gib cannot be negative")
+        capped = clamp_int(limit, default=100, upper=500, label="limit")
+        series = await _resolve_series(client, show, series_id)
+        found_id = library_id(series)
+        files = as_dicts(
+            await client.get("/episodefile", params={"seriesId": found_id}), "Episode files"
+        )
+        episodes = as_dicts(await client.get("/episode", params={"seriesId": found_id}), "Episodes")
+        by_file: dict[int, list[dict[str, Any]]] = {}
+        for item in episodes:
+            file_id = item.get("episodeFileId")
+            if isinstance(file_id, int) and file_id > 0:
+                by_file.setdefault(file_id, []).append(item)
+        if season_number is not None:
+            files = [item for item in files if item.get("seasonNumber") == season_number]
+        total_bytes = sum(
+            int(item["size"]) for item in files if isinstance(item.get("size"), int | float)
+        )
+        threshold = None if min_size_gib is None else min_size_gib * 1024**3
+        kept = [
+            item
+            for item in files
+            if threshold is None
+            or (isinstance(item.get("size"), int | float) and item["size"] >= threshold)
+        ]
+        if order == "size":
+            kept.sort(key=lambda item: -(item.get("size") or 0))
+        else:
+            kept.sort(
+                key=lambda item: (
+                    item.get("seasonNumber") or 0,
+                    min(
+                        (ep.get("episodeNumber") or 0 for ep in by_file.get(item.get("id"), [])),
+                        default=0,
+                    ),
+                )
+            )
+        page = kept[:capped]
+        return drop_none(
+            {
+                "series": series.get("title"),
+                "year": series.get("year"),
+                "seriesId": found_id,
+                "seasonNumber": season_number,
+                "minSizeGiB": min_size_gib,
+                "fileCount": len(files),
+                "totalSizeGiB": gib(total_bytes) if files else None,
+                "matched": len(kept),
+                "returned": len(page),
+                "truncated": len(page) < len(kept),
+                "files": table_rows(
+                    [episode_file_card(item, by_file.get(item.get("id"), [])) for item in page]
+                ),
+            }
+        )
 
     @mcp.tool(annotations=READ)
     async def sonarr_cutoff_unmet(

@@ -1,0 +1,147 @@
+import httpx
+import respx
+from fastmcp import Client
+
+from arr_mcp.formatting import episode_span, runtime_minutes
+from tests.helpers import SONARR_URL, server_for, tool_data
+
+SONARR = f"{SONARR_URL}/api/v3"
+GIB = 1024**3
+
+SERIES = [
+    {"id": 207, "title": "The Sopranos", "year": 1999, "monitored": True},
+    {"id": 3, "title": "The Wire", "year": 2002, "monitored": True},
+]
+FILES = [
+    {
+        "id": 11,
+        "seriesId": 207,
+        "seasonNumber": 1,
+        "relativePath": "Season 01/The Sopranos - S01E01.mkv",
+        "size": int(2.5 * GIB),
+        "releaseGroup": "GRP",
+        "quality": {"quality": {"name": "Bluray-1080p"}},
+        "mediaInfo": {"runTime": "0:59:30", "resolution": "1920x1080", "videoCodec": "x265"},
+    },
+    {
+        "id": 12,
+        "seriesId": 207,
+        "seasonNumber": 1,
+        "size": int(8 * GIB),
+        "quality": {"quality": {"name": "Remux-1080p"}},
+        "mediaInfo": {"runTime": "1:00:00", "resolution": "1920x1080", "videoCodec": "AVC"},
+    },
+    {
+        "id": 13,
+        "seriesId": 207,
+        "seasonNumber": 2,
+        "size": int(5 * GIB),
+        "quality": {"quality": {"name": "WEBDL-1080p"}},
+        "mediaInfo": {},
+    },
+]
+EPISODES = [
+    {"id": 1, "seasonNumber": 1, "episodeNumber": 1, "title": "Pilot", "episodeFileId": 11},
+    {"id": 2, "seasonNumber": 1, "episodeNumber": 2, "title": "46 Long", "episodeFileId": 12},
+    {"id": 3, "seasonNumber": 1, "episodeNumber": 3, "title": "Denial", "episodeFileId": 12},
+    {
+        "id": 4,
+        "seasonNumber": 2,
+        "episodeNumber": 1,
+        "title": "Guy Walks into a Psychiatrist's Office",
+        "episodeFileId": 13,
+        "runtime": 50,
+    },
+    {"id": 5, "seasonNumber": 2, "episodeNumber": 2, "title": "Do Not Resuscitate"},
+]
+
+
+def _mock(router):
+    router.get(f"{SONARR}/series").mock(return_value=httpx.Response(200, json=SERIES))
+    router.get(f"{SONARR}/series/207").mock(return_value=httpx.Response(200, json=SERIES[0]))
+    files = router.get(f"{SONARR}/episodefile").mock(return_value=httpx.Response(200, json=FILES))
+    router.get(f"{SONARR}/episode").mock(return_value=httpx.Response(200, json=EPISODES))
+    return files
+
+
+async def test_episode_files_lists_every_file_in_episode_order():
+    with respx.mock(assert_all_called=False) as router:
+        files = _mock(router)
+        async with Client(server_for(radarr=None)) as client:
+            data = await tool_data(client, "sonarr_episode_files", {"show": "sopranos"})
+    assert files.calls[0].request.url.params["seriesId"] == "207"
+    assert data["series"] == "The Sopranos"
+    assert data["fileCount"] == 3
+    assert data["matched"] == 3
+    assert data["totalSizeGiB"] == 15.5
+    assert [row["episode"] for row in data["files"]] == ["S01E01", "S01E02-E03", "S02E01"]
+    first, double, third = data["files"]
+    assert first == {
+        "episode": "S01E01",
+        "title": "Pilot",
+        "runtimeMinutes": 60,
+        "sizeGiB": 2.5,
+        "gibPerHour": 2.5,
+        "quality": "Bluray-1080p",
+        "resolution": "1920x1080",
+        "videoCodec": "x265",
+        "releaseGroup": "GRP",
+        "relativePath": "Season 01/The Sopranos - S01E01.mkv",
+        "episodeFileId": 11,
+    }
+    assert double["title"] == "46 Long / Denial"
+    assert double["gibPerHour"] == 8.0
+    assert third["runtimeMinutes"] == 50
+    assert third["gibPerHour"] == 6.0
+    assert set(first) == set(third)
+
+
+async def test_episode_files_filters_by_size_and_season_and_sorts_by_size():
+    with respx.mock() as router:
+        _mock(router)
+        async with Client(server_for(radarr=None)) as client:
+            big = await tool_data(
+                client,
+                "sonarr_episode_files",
+                {"series_id": 207, "min_size_gib": 5, "sort": "size"},
+            )
+            season_two = await tool_data(
+                client, "sonarr_episode_files", {"show": "The Sopranos", "season_number": 2}
+            )
+            capped = await tool_data(
+                client, "sonarr_episode_files", {"series_id": 207, "sort": "size", "limit": 1}
+            )
+    assert big["minSizeGiB"] == 5
+    assert big["fileCount"] == 3
+    assert big["matched"] == 2
+    assert [row["episode"] for row in big["files"]] == ["S01E02-E03", "S02E01"]
+    assert season_two["fileCount"] == 1
+    assert [row["episode"] for row in season_two["files"]] == ["S02E01"]
+    assert capped["returned"] == 1
+    assert capped["truncated"] is True
+    assert capped["files"][0]["sizeGiB"] == 8.0
+
+
+async def test_episode_files_rejects_bad_arguments():
+    with respx.mock(assert_all_called=False) as router:
+        _mock(router)
+        async with Client(server_for(radarr=None)) as client:
+            for args in (
+                {},
+                {"show": "sopranos", "series_id": 207},
+                {"show": "sopranos", "sort": "biggest"},
+                {"show": "sopranos", "min_size_gib": -1},
+                {"show": "nothing like it"},
+            ):
+                result = await client.call_tool("sonarr_episode_files", args, raise_on_error=False)
+                assert result.is_error, args
+
+
+def test_runtime_and_episode_span_helpers():
+    assert runtime_minutes({"runTime": "1:02:30"}) == 62
+    assert runtime_minutes({"runTime": "57:20"}) == 57
+    assert runtime_minutes({"runTime": "junk"}, 45) == 45
+    assert runtime_minutes(None) is None
+    assert episode_span([{"episodeNumber": 4}], 3) == "S03E04"
+    assert episode_span([{"episodeNumber": 2}, {"episodeNumber": 1}], 1) == "S01E01-E02"
+    assert episode_span([], 1) is None
