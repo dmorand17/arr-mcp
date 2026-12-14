@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Every tool call is logged at info with the tool name, its arguments, how long it took, the caller, and `ok`, or at warning with the error.
 - `radarr_history` and `sonarr_history` list what was imported from the download client on a day or in a window, newest first, with quality, size and import time.
 - `sonarr_search_missing` queues a search for the aired, monitored episodes of one show that have no file. It takes a show name and refuses a name that matches no series or several.
 - Server instructions ask clients to show lists of movies, series, episodes, queue or history items as a table.

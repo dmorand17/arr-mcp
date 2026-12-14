@@ -1,4 +1,4 @@
-"""Who called a write tool. The token itself is never logged."""
+"""Who called a tool. The token itself is never logged."""
 
 from __future__ import annotations
 
@@ -9,12 +9,11 @@ from fastmcp.server.dependencies import get_access_token
 logger = logging.getLogger(__name__)
 
 
-def log_write(tool: str) -> None:
-    """Record the authenticated identity for an add or a search."""
+def caller() -> str:
+    """The authenticated caller as "name via bearer|oauth", or "local" without a token."""
     token = get_access_token()
     if token is None:
-        logger.info("write %s identity=local", tool)
-        return
+        return "local"
     claims = token.claims or {}
     upstream = claims.get("upstream_claims")
     if isinstance(upstream, dict):
@@ -26,4 +25,9 @@ def log_write(tool: str) -> None:
     email = merged.get("email")
     who = login or email or token.subject or token.client_id or "unknown"
     via = "bearer" if token.subject == "owner" and token.client_id == "owner" else "oauth"
-    logger.info("write %s identity=%s via %s", tool, who, via)
+    return f"{who} via {via}"
+
+
+def log_write(tool: str) -> None:
+    """Record the authenticated identity for a tool that changes the server."""
+    logger.info("write %s identity=%s", tool, caller())
