@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
@@ -862,6 +863,7 @@ def release_card(
             "gibPerHour": per_hour,
             "fits": (size < limit_bytes) if size_ok else None,
             "quality": quality_name(release),
+            "codec": release_codec(release),
             "protocol": release.get("protocol"),
             "indexer": release.get("indexer"),
             "seeders": release.get("seeders") if release.get("protocol") == "torrent" else None,
@@ -953,7 +955,13 @@ def profile_release_card(
     smaller = None
     if current_size and isinstance(size, int | float) and size > 0:
         smaller = size < current_size
-    extra = drop_none({"inProfile": in_profile, "smallerThanCurrent": smaller})
+    extra = drop_none(
+        {
+            "inProfile": in_profile,
+            "playable": release_playable(release),
+            "smallerThanCurrent": smaller,
+        }
+    )
     ordered: dict[str, Any] = {}
     for key, value in card.items():
         ordered[key] = value
@@ -1017,13 +1025,66 @@ def release_sort_key(release: dict[str, Any], order: str) -> tuple[Any, ...]:
     return (age_minutes(release), release_size(release))
 
 
+PICK_NEWEST = 25
+"""How many of the newest in-profile releases the pick looks at, by default."""
+
+UNPLAYABLE_CODECS = ("AV1", "VVC")
+"""Video codecs the pick skips, because many TVs, streaming sticks and older players can't
+play them. H.264 and HEVC (x265, 10-bit included) count as playable. To change the rule, edit
+this tuple: add "HEVC" to keep only H.264, or remove "AV1" to allow it."""
+
+_CODEC_PATTERNS = (
+    ("AV1", re.compile(r"(?<![a-z0-9])av1(?![a-z0-9])", re.IGNORECASE)),
+    ("VVC", re.compile(r"(?<![a-z0-9])(?:vvc|[hx]\.?266)(?![a-z0-9])", re.IGNORECASE)),
+    ("HEVC", re.compile(r"(?<![a-z0-9])(?:hevc|[hx]\.?265)(?![a-z0-9])", re.IGNORECASE)),
+    ("H.264", re.compile(r"(?<![a-z0-9])(?:avc|[hx]\.?264)(?![a-z0-9])", re.IGNORECASE)),
+)
+
+
+def release_codec(release: dict[str, Any]) -> str | None:
+    """The video codec a release name states: AV1, VVC, HEVC or H.264. None when it names none."""
+    title = release.get("title")
+    if not isinstance(title, str):
+        return None
+    for name, pattern in _CODEC_PATTERNS:
+        if pattern.search(title):
+            return name
+    return None
+
+
+def release_playable(release: dict[str, Any]) -> bool:
+    """False when the release's codec is in UNPLAYABLE_CODECS. A name with no codec counts as playable."""
+    return release_codec(release) not in UNPLAYABLE_CODECS
+
+
+def pick_rule(newest: int) -> str:
+    """The pick rule in words, for the tool result."""
+    skipped = " or ".join(UNPLAYABLE_CODECS)
+    return (
+        f"Smallest in-profile release among the newest {newest} that is not {skipped}; "
+        "the newer one on a tie."
+    )
+
+
 def smallest_pick(
     candidates: list[tuple[dict[str, Any], dict[str, Any]]],
     page: list[tuple[dict[str, Any], dict[str, Any]]],
     rows: list[dict[str, Any]],
+    newest: int = PICK_NEWEST,
 ) -> dict[str, Any] | None:
-    """The smallest in-profile release, newest on a tie, with its row number if listed."""
-    sized = [pair for pair in candidates if release_size(pair[0]) != float("inf")]
+    """The smallest playable release among the newest in-profile ones, with its row number.
+
+    candidates are the in-profile releases. Only the newest `newest` of them are looked at;
+    of those, releases in UNPLAYABLE_CODECS and releases of unknown size are skipped, and the
+    smallest of the rest wins, the newer one on a tie.
+    """
+    window = sorted(candidates, key=lambda pair: (age_minutes(pair[0]), release_size(pair[0])))
+    window = window[:newest]
+    sized = [
+        pair
+        for pair in window
+        if release_size(pair[0]) != float("inf") and release_playable(pair[0])
+    ]
     if not sized:
         return None
     item, card = min(sized, key=lambda pair: (release_size(pair[0]), age_minutes(pair[0])))
@@ -1033,6 +1094,7 @@ def smallest_pick(
         "sizeGiB",
         "gibPerHour",
         "quality",
+        "codec",
         "ageDays",
         "smallerThanCurrent",
         "fits",

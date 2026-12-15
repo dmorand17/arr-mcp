@@ -30,6 +30,7 @@ from arr_mcp.api import (
 from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
     DEFAULT_GIB_PER_HOUR,
+    PICK_NEWEST,
     as_dicts,
     calendar_episode,
     calendar_range,
@@ -51,6 +52,7 @@ from arr_mcp.formatting import (
     matches,
     missing_episode,
     page_args,
+    pick_rule,
     profile_card,
     profile_release_card,
     profile_rules,
@@ -643,8 +645,9 @@ def register_sonarr(
         sort: str = "age",
         include_outside_profile: bool = False,
         limit: int | None = None,
+        pick_from_newest: int | None = None,
     ) -> dict[str, Any]:
-        """Read-only. Releases the indexers offer for one episode, newest first, with the smallest pick.
+        """Read-only. Releases the indexers offer for one episode, newest first, with a pick.
 
         Answers "is there a smaller copy of this episode to download". Pass
         episode_file_id (from sonarr_episode_files or
@@ -658,13 +661,16 @@ def register_sonarr(
         only releases that are both are listed. Season packs are left out.
         Rows come newest first (sort=age), smallest first (sort=size) or
         best first by Sonarr's quality ranking (sort=quality). Each has the
-        release name, size in GiB, GiB per hour, inProfile,
-        smallerThanCurrent, fits, quality, protocol, indexer, seeders, age
-        in days and Sonarr's first reason for not grabbing it on its own.
-        pick is the smallest in-profile release, with its row number: offer
-        that one first. Hand the guid and indexerId of the row the user
-        picks to sonarr_grab_release soon after: Sonarr only keeps search
-        results for a short while.
+        release name, size in GiB, GiB per hour, inProfile, playable,
+        smallerThanCurrent, fits, quality, codec (read from the release
+        name), protocol, indexer, seeders, age in days and Sonarr's first
+        reason for not grabbing it on its own. pick looks at the newest
+        pick_from_newest in-profile releases (25 by default), skips AV1 and
+        VVC, which many players can't play (playable is false), and names
+        the smallest of the rest, with its row number: offer that one
+        first. pickRule states the rule. Hand the guid and indexerId of the
+        row the user picks to sonarr_grab_release soon after: Sonarr only
+        keeps search results for a short while.
 
         Args:
             episode_file_id: The file to find a smaller copy of.
@@ -675,6 +681,7 @@ def register_sonarr(
             sort: age (newest first, the default), size (smallest first) or quality.
             include_outside_profile: Also list releases the profile does not allow, after the rest.
             limit: Most releases to return. Default 25, at most 100. Leave it unset unless the user named a number.
+            pick_from_newest: How many of the newest in-profile releases the pick looks at. Default 25, at most 100. Leave it unset unless the user named a number.
         """
         if (episode_file_id is None) == (episode_id is None):
             raise ToolError("Pass exactly one of episode_file_id or episode_id")
@@ -684,6 +691,9 @@ def register_sonarr(
             raise ToolError("max_size_gib must be more than 0")
         order = release_order(sort)
         capped = clamp_int(limit, default=25, upper=100, label="limit")
+        newest = clamp_int(
+            pick_from_newest, default=PICK_NEWEST, upper=100, label="pick_from_newest"
+        )
         current = None
         if episode_file_id is not None:
             current, episodes = await _file_and_episodes(client, episode_file_id)
@@ -750,7 +760,7 @@ def register_sonarr(
         )
         page = kept[:capped]
         rows = table_rows([card for _, card in page])
-        pick = smallest_pick(in_profile, page, rows)
+        pick = smallest_pick(in_profile, page, rows, newest)
         result = drop_none(
             {
                 "series": series.get("title"),
@@ -777,6 +787,7 @@ def register_sonarr(
                 "inProfile": len(in_profile),
                 "sort": order,
                 "pick": pick,
+                "pickRule": pick_rule(newest),
                 "returned": len(page),
                 "truncated": len(page) < len(kept),
                 "releases": rows,
@@ -784,6 +795,11 @@ def register_sonarr(
         )
         if not in_profile:
             result["note"] = "No release fits the quality profile right now."
+        elif pick is None:
+            result["note"] = (
+                f"None of the newest {newest} in-profile releases is playable on most players; "
+                "raise pick_from_newest to look further back."
+            )
         elif not fitting:
             result["note"] = (
                 "No release under the limit right now. Sonarr can be asked again later."

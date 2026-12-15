@@ -29,6 +29,7 @@ from arr_mcp.api import (
 from arr_mcp.client import ArrClient
 from arr_mcp.compare import compare_movies, wanted_from_ids
 from arr_mcp.formatting import (
+    PICK_NEWEST,
     as_dicts,
     calendar_range,
     capped_table,
@@ -46,6 +47,7 @@ from arr_mcp.formatting import (
     movie_ratings,
     movie_release,
     page_args,
+    pick_rule,
     profile_card,
     profile_release_card,
     profile_rules,
@@ -429,8 +431,9 @@ def register_radarr(
         sort: str = "age",
         include_outside_profile: bool = False,
         limit: int | None = None,
+        pick_from_newest: int | None = None,
     ) -> dict[str, Any]:
-        """Read-only. Releases the indexers offer for one movie, newest first, with the smallest pick.
+        """Read-only. Releases the indexers offer for one movie, newest first, with a pick.
 
         Answers "is there a smaller copy of this movie to download". Radarr
         searches its indexers, which can take a minute. Grabs nothing. A
@@ -439,23 +442,30 @@ def register_radarr(
         By default only those are listed. Rows come newest first (sort=age),
         smallest first (sort=size) or best first by Radarr's quality ranking
         (sort=quality). Each has the release name, size in GiB, GiB per
-        hour, inProfile, smallerThanCurrent, quality, protocol, indexer,
-        seeders, age in days and Radarr's first reason for not grabbing it
-        on its own (a smaller copy is usually rejected as not an upgrade,
-        which radarr_grab_release handles). pick is the smallest in-profile
-        release, with its row number: offer that one first. Hand the guid
-        and indexerId of the row the user picks, with the movieId, to
-        radarr_grab_release soon after: Radarr only keeps search results
-        for a short while.
+        hour, inProfile, playable, smallerThanCurrent, quality, codec (read
+        from the release name), protocol, indexer, seeders, age in days and
+        Radarr's first reason for not grabbing it on its own (a smaller copy
+        is usually rejected as not an upgrade, which radarr_grab_release
+        handles). pick looks at the newest pick_from_newest in-profile
+        releases (25 by default), skips AV1 and VVC, which many players
+        can't play (playable is false), and names the smallest of the rest,
+        with its row number: offer that one first. pickRule states the rule.
+        Hand the guid and indexerId of the row the user picks, with the
+        movieId, to radarr_grab_release soon after: Radarr only keeps search
+        results for a short while.
 
         Args:
             movie_id: Radarr movie id (movieId from radarr_largest_movies).
             sort: age (newest first, the default), size (smallest first) or quality.
             include_outside_profile: Also list releases the profile does not allow, after the rest.
             limit: Most releases to return. Default 25, at most 100. Leave it unset unless the user named a number.
+            pick_from_newest: How many of the newest in-profile releases the pick looks at. Default 25, at most 100. Leave it unset unless the user named a number.
         """
         order = release_order(sort)
         capped = clamp_int(limit, default=25, upper=100, label="limit")
+        newest = clamp_int(
+            pick_from_newest, default=PICK_NEWEST, upper=100, label="pick_from_newest"
+        )
         movie = await client.get(f"/movie/{movie_id}")
         if not isinstance(movie, dict) or library_id(movie) is None:
             raise ToolError(f"Movie {movie_id} is not in Radarr")
@@ -485,7 +495,7 @@ def register_radarr(
         kept.sort(key=lambda pair: (not pair[1]["inProfile"], *release_sort_key(pair[0], order)))
         page = kept[:capped]
         rows = table_rows([card for _, card in page])
-        pick = smallest_pick(in_profile, page, rows)
+        pick = smallest_pick(in_profile, page, rows, newest)
         result = drop_none(
             {
                 "title": movie.get("title"),
@@ -503,6 +513,7 @@ def register_radarr(
                 "releasesFound": len(releases),
                 "inProfile": len(in_profile),
                 "pick": pick,
+                "pickRule": pick_rule(newest),
                 "returned": len(page),
                 "truncated": len(page) < len(kept),
                 "releases": rows,
@@ -510,6 +521,11 @@ def register_radarr(
         )
         if not in_profile:
             result["note"] = "No release fits the quality profile right now."
+        elif pick is None:
+            result["note"] = (
+                f"None of the newest {newest} in-profile releases is playable on most players; "
+                "raise pick_from_newest to look further back."
+            )
         elif pick and pick.get("smallerThanCurrent") is False:
             result["note"] = "No in-profile release is smaller than the file on disk."
         return result

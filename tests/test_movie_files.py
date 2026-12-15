@@ -393,3 +393,29 @@ async def test_radarr_file_tools_are_marked_by_what_they_do():
         assert tools[name].description.startswith("WRITE, DESTRUCTIVE")
         assert tools[name].annotations.read_only_hint is False
         assert tools[name].annotations.destructive_hint is True
+
+
+async def test_movie_releases_pick_skips_av1_and_looks_only_at_the_newest():
+    offers = [*OFFERS, offer("Newest.Small.1080p.WEBRip.AV1-GRP", 1.0, 15, 1)]
+    with respx.mock() as router:
+        mock_movie(router)
+        router.get(f"{API}/release").mock(return_value=httpx.Response(200, json=offers))
+        async with Client(_server()) as client:
+            data = await tool_data(client, "radarr_movie_releases", {"movie_id": 2})
+            narrow = await tool_data(
+                client, "radarr_movie_releases", {"movie_id": 2, "pick_from_newest": 2}
+            )
+            only_av1 = await tool_data(
+                client, "radarr_movie_releases", {"movie_id": 2, "pick_from_newest": 1}
+            )
+    rows = data["releases"]
+    assert rows[0]["release"] == "Newest.Small.1080p.WEBRip.AV1-GRP"
+    assert rows[0]["codec"] == "AV1"
+    assert rows[0]["playable"] is False
+    assert all(row["playable"] for row in rows[1:])
+    assert data["pick"]["release"] == "Tiny.WEBRip"
+    assert data["pickRule"].startswith("Smallest in-profile release among the newest 25")
+    assert narrow["pick"]["release"] == "Fresh.WEB"
+    assert narrow["pick"]["#"] == 2
+    assert "pick" not in only_av1
+    assert "pick_from_newest" in only_av1["note"]
