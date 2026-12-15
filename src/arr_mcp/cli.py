@@ -43,7 +43,7 @@ def log_startup(settings: Settings) -> None:
         apps.append(f"sonarr={settings.sonarr.url}")
     if settings.radarr is not None:
         apps.append(f"radarr={settings.radarr.url}")
-    logger.info("arr-mcp transport=%s %s", settings.transport, " ".join(apps))
+    logger.info("arr-mcp %s transport=%s %s", __version__, settings.transport, " ".join(apps))
     if settings.transport != "http":
         return
     logger.info("arr-mcp http listening on %s auth=bearer", settings.listen_url())
