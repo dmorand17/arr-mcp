@@ -23,6 +23,7 @@ from arr_mcp.api import (
 )
 from arr_mcp.auth.identity import log_write
 from arr_mcp.client import ArrClient
+from arr_mcp.compare import compare_movies, wanted_from_ids
 from arr_mcp.formatting import (
     as_dicts,
     calendar_range,
@@ -44,6 +45,8 @@ from arr_mcp.formatting import (
 )
 
 _AVAILABILITY = {"announced", "inCinemas", "released"}
+# Radarr lookups for titles of movies not in the library, per radarr_check_movies call.
+_CHECK_LOOKUPS = 25
 
 
 def _lookup_term(tmdb_id: int | None, imdb_id: str | None) -> tuple[str, str, Any]:
@@ -94,6 +97,45 @@ def register_radarr(
             "returned": len(page),
             "truncated": len(page) < len(matched),
             "movies": table_rows([movie_card(item) for item in page]),
+        }
+
+    @mcp.tool(annotations=READ)
+    async def radarr_check_movies(
+        imdb_ids: list[str] | None = None,
+        tmdb_ids: list[int] | None = None,
+        missing_only: bool = False,
+        lookup_titles: bool = True,
+    ) -> dict[str, Any]:
+        """Read-only. Check many movies against the Radarr library in one call.
+
+        Pass IMDb ids, TMDb ids or both, up to 1000 in all, for example the ids
+        of a top list found on the web. The library and the import list
+        exclusions are read once. Each row has a status: have (in the library
+        with a file), wanted (monitored, no file yet), unmonitored (in the
+        library, no file, not monitored), excluded (on Radarr's import list
+        exclusions) or notInLibrary. The summary counts each status. To fetch
+        a list from MDBList and compare it in one step, use mdblist_list_movies.
+
+        Args:
+            imdb_ids: IMDb ids such as tt0113277.
+            tmdb_ids: TMDb ids such as 949.
+            missing_only: Return only rows that are not in the library and not
+                excluded. The summary still counts every id.
+            lookup_titles: Look up the title of movies not in the library, up
+                to 25 per call. Exclusions are matched by tmdb id, so an IMDb id
+                that was not looked up is not checked against them.
+        """
+        wanted = wanted_from_ids(imdb_ids, tmdb_ids)
+        result = await compare_movies(
+            client,
+            wanted,
+            lookup_limit=_CHECK_LOOKUPS if lookup_titles else 0,
+            missing_only=missing_only,
+        )
+        return {
+            "summary": result["summary"],
+            "returned": len(result["rows"]),
+            "movies": table_rows(result["rows"]),
         }
 
     @mcp.tool(annotations=READ)

@@ -4,6 +4,8 @@ Sonarr and Radarr are optional individually. HTTP mode is not: it refuses to
 start unless MCP_AUTH_TOKEN is set. The HTTP path defaults to `/` so the public
 URL is the site root.
 
+MDBLIST_API_KEY is optional. Without it the MDBList tools explain how to set it.
+
 OAuth is off unless MCP_OAUTH_PROVIDER is github or google. One process runs
 one provider. An enabled provider with an empty allowlist refuses to start.
 """
@@ -52,6 +54,7 @@ class Settings:
     google_allowlist: frozenset[str] = frozenset()
     oauth_storage: str = DEFAULT_OAUTH_STORAGE
     jwt_signing_key: str | None = None
+    mdblist_api_key: str | None = None
 
     def secret_values(self) -> list[str]:
         secrets: list[str] = []
@@ -63,6 +66,8 @@ class Settings:
             secrets.append(self.google_client_secret)
         if self.jwt_signing_key:
             secrets.append(self.jwt_signing_key)
+        if self.mdblist_api_key:
+            secrets.append(self.mdblist_api_key)
         if self.sonarr is not None:
             secrets.append(self.sonarr.api_key)
         if self.radarr is not None:
@@ -83,10 +88,12 @@ class Settings:
             apps.append("radarr")
         auth = "set" if self.auth_token else "unset"
         oauth = self.oauth_provider or "off"
+        mdblist = "set" if self.mdblist_api_key else "unset"
         return (
             f"Settings(transport={self.transport!r}, host={self.host!r}, "
             f"port={self.port}, http_path={self.http_path!r}, "
-            f"apps={','.join(apps) or 'none'}, auth={auth}, oauth={oauth})"
+            f"apps={','.join(apps) or 'none'}, auth={auth}, oauth={oauth}, "
+            f"mdblist={mdblist})"
         )
 
 
@@ -332,4 +339,5 @@ def load_settings(
         google_allowlist=google_allowlist,
         oauth_storage=oauth_storage,
         jwt_signing_key=jwt_signing_key,
+        mdblist_api_key=_env("MDBLIST_API_KEY"),
     )

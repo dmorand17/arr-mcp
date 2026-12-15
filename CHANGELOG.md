@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `radarr_check_movies` checks up to 1000 IMDb or TMDb ids against the Radarr library in one call. Each row says have, wanted, unmonitored, excluded (on the import list exclusions) or notInLibrary, the summary counts them, and `missing_only` keeps the gaps. Titles of movies not in the library are looked up, up to 25 per call.
+- `mdblist_find_lists` searches public MDBList lists by name (IMDb Top 250, Rotten Tomatoes, Metacritic and others) or lists the most liked ones. `mdblist_list_movies` reads a list in rank order and checks each movie against Radarr, with `missing_only` for the movies you don't have. Both need the new optional `MDBLIST_API_KEY`, and answer with setup steps when it isn't set.
 - Every tool call is logged at info with the tool name, its arguments, how long it took, the caller, and `ok`, or at warning with the error.
 - `radarr_history` and `sonarr_history` list what was imported from the download client on a day or in a window, newest first, with quality, size and import time.
 - `sonarr_search_missing` queues a search for the aired, monitored episodes of one show that have no file. It takes a show name and refuses a name that matches no series or several.
