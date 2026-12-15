@@ -16,7 +16,7 @@ from typing import Any
 from fastmcp.exceptions import ToolError
 
 from arr_mcp.client import ArrClient
-from arr_mcp.formatting import as_dicts, drop_none, library_id, page_records
+from arr_mcp.formatting import as_dicts, drop_none, library_id, movie_ratings, page_records
 
 IMDB_ID = re.compile(r"^tt\d{5,10}$")
 MAX_IDS = 1000
@@ -153,6 +153,7 @@ def _row(item: Wanted, status: str, movie: dict[str, Any] | None) -> dict[str, A
             "status": status,
             "monitored": movie.get("monitored") if movie else None,
             "hasFile": movie.get("hasFile") if movie else None,
+            **movie_ratings(movie),
             "imdbId": clean_imdb_id(movie.get("imdbId")) or item.imdb_id,
             "tmdbId": clean_tmdb_id(movie.get("tmdbId")) or item.tmdb_id,
             "movieId": library_id(movie) if movie else None,

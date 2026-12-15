@@ -1,6 +1,7 @@
 import json
 
 import httpx
+import pytest
 import respx
 from fastmcp import Client
 
@@ -88,6 +89,68 @@ async def test_largest_movies_rank_by_size_and_read_a_missing_file():
     assert [row["title"] for row in big["movies"]] == ["Huge"]
     assert top["returned"] == 1
     assert top["truncated"] is True
+
+
+def rated(movie_id, title, size_gib, rt=None, imdb=None):
+    ratings = {}
+    if rt is not None:
+        ratings["rottenTomatoes"] = {"votes": 0, "value": rt, "type": "user"}
+    if imdb is not None:
+        ratings["imdb"] = {"votes": 1000, "value": imdb, "type": "user"}
+    return {
+        "id": movie_id,
+        "title": title,
+        "year": 2000 + movie_id,
+        "runtime": 120,
+        "hasFile": True,
+        "sizeOnDisk": int(size_gib * GIB),
+        "movieFile": movie_file(100 + movie_id, movie_id, size_gib),
+        "ratings": ratings,
+    }
+
+
+RATED = [
+    rated(1, "Fresh Giant", 40, rt=94, imdb=8.1),
+    rated(2, "Rotten Giant", 35, rt=22, imdb=5.4),
+    rated(3, "Unscored Giant", 30),
+    rated(4, "Borderline", 25, rt=50),
+    rated(5, "Zero Means None", 20, rt=0),
+    rated(6, "Small And Rotten", 3, rt=10),
+    rated(7, "Rotten Mid", 12, rt=49),
+]
+
+
+async def test_largest_movies_show_ratings_and_filter_by_rotten_tomatoes():
+    with respx.mock() as router:
+        router.get(f"{API}/movie").mock(return_value=httpx.Response(200, json=RATED))
+        async with Client(_server()) as client:
+            every = await tool_data(client, "radarr_largest_movies")
+            rotten = await tool_data(
+                client, "radarr_largest_movies", {"rt_below": 50, "min_size_gib": 5}
+            )
+    rows = {row["title"]: row for row in every["movies"]}
+    assert rows["Fresh Giant"]["rtScore"] == 94
+    assert rows["Fresh Giant"]["imdbRating"] == 8.1
+    assert rows["Unscored Giant"]["rtScore"] is None
+    assert rows["Zero Means None"]["rtScore"] is None
+    assert "rtBelow" not in every
+    assert "noRtScore" not in every
+    # Under 50 and at least 5 GiB, largest first. 50 itself is not below 50.
+    assert [row["title"] for row in rotten["movies"]] == ["Rotten Giant", "Rotten Mid"]
+    assert [row["#"] for row in rotten["movies"]] == [1, 2]
+    assert rotten["rtBelow"] == 50
+    assert rotten["noRtScore"] == 2
+    assert rotten["matched"] == 2
+    assert rotten["truncated"] is False
+
+
+@pytest.mark.parametrize("bad", [0, 101])
+async def test_largest_movies_refuse_a_bad_rt_cutoff(bad):
+    async with Client(_server()) as client:
+        result = await client.call_tool(
+            "radarr_largest_movies", {"rt_below": bad}, raise_on_error=False
+        )
+    assert result.is_error
 
 
 async def test_largest_movies_refuse_a_bad_minimum():

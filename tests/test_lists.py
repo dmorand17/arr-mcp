@@ -23,6 +23,10 @@ LIBRARY = [
         "imdbId": "tt0111161",
         "monitored": True,
         "hasFile": True,
+        "ratings": {
+            "imdb": {"votes": 3000000, "value": 9.3, "type": "user"},
+            "rottenTomatoes": {"votes": 0, "value": 89, "type": "user"},
+        },
     },
     {
         "id": 2,
@@ -98,6 +102,9 @@ async def test_check_movies_reports_each_status_once_per_id():
     assert rows["The Return of the King"]["status"] == "notInLibrary"
     assert rows["Schindler's List"]["status"] == "notInLibrary"
     assert rows["The Godfather"]["movieId"] == 2
+    assert rows["The Shawshank Redemption"]["rtScore"] == 89
+    assert rows["The Shawshank Redemption"]["imdbRating"] == 9.3
+    assert rows["The Godfather"]["rtScore"] is None
     assert [row["#"] for row in data["movies"]] == list(range(1, 7))
     assert set(data["movies"][0]) == set(data["movies"][-1])
     assert data["summary"] == {

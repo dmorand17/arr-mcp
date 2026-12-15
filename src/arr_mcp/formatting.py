@@ -462,6 +462,33 @@ def series_lookup_card(series: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _score(ratings: dict[str, Any], key: str) -> float | None:
+    child = ratings.get(key)
+    value = child.get("value") if isinstance(child, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+        return None
+    return float(value)
+
+
+def movie_ratings(movie: dict[str, Any]) -> dict[str, Any]:
+    """Radarr's ratings for one movie, with None where Radarr has no score.
+
+    rtScore is the Rotten Tomatoes critics score and metacriticScore the
+    Metacritic score, both 0 to 100. imdbRating is IMDb's 0 to 10. Radarr can
+    send a score of 0 for a movie the site has not rated, so 0 reads as no
+    score.
+    """
+    ratings = movie.get("ratings") if isinstance(movie.get("ratings"), dict) else {}
+    rotten = _score(ratings, "rottenTomatoes")
+    imdb = _score(ratings, "imdb")
+    metacritic = _score(ratings, "metacritic")
+    return {
+        "rtScore": round(rotten) if rotten is not None else None,
+        "imdbRating": round(imdb, 1) if imdb is not None else None,
+        "metacriticScore": round(metacritic) if metacritic is not None else None,
+    }
+
+
 def movie_card(movie: dict[str, Any]) -> dict[str, Any]:
     movie_file = movie.get("movieFile") if isinstance(movie.get("movieFile"), dict) else None
     return drop_none(
@@ -471,6 +498,7 @@ def movie_card(movie: dict[str, Any]) -> dict[str, Any]:
             "status": movie.get("status"),
             "monitored": movie.get("monitored"),
             "hasFile": movie.get("hasFile"),
+            **movie_ratings(movie),
             "quality": quality_name(movie_file),
             "sizeGiB": gib(movie.get("sizeOnDisk")),
             "qualityProfileId": movie.get("qualityProfileId"),
@@ -489,6 +517,7 @@ def movie_lookup_card(movie: dict[str, Any]) -> dict[str, Any]:
             "year": movie.get("year"),
             "status": movie.get("status"),
             "studio": movie.get("studio"),
+            **movie_ratings(movie),
             "inLibrary": existing is not None,
             "overview": truncate(movie.get("overview")),
             "tmdbId": movie.get("tmdbId"),
@@ -860,6 +889,7 @@ def movie_file_card(movie: dict[str, Any], movie_file: dict[str, Any] | None) ->
             "title": movie.get("title"),
             "year": movie.get("year"),
             "sizeGiB": size_gib,
+            **movie_ratings(movie),
             "runtimeMinutes": minutes,
             "gibPerHour": per_hour,
             "quality": quality_name(movie_file),
