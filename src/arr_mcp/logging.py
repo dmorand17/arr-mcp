@@ -32,6 +32,19 @@ class SecretRedactionFilter(logging.Filter):
         return f"SecretRedactionFilter(count={len(self._secrets)})"
 
 
+class FailedRequestsOnly(logging.Filter):
+    """Keep Uvicorn access lines for failed requests and drop the routine ones.
+
+    Each tool call already logs its own line, so a 200 here only repeats it with the
+    Docker bridge address. A 401 or 5xx is not logged anywhere else.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        status = args[4] if isinstance(args, tuple) and len(args) >= 5 else None
+        return not isinstance(status, int) or status >= 400
+
+
 _FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 
 
@@ -81,7 +94,8 @@ def uvicorn_log_config(secrets: list[str]) -> dict[str, object]:
             "redact": {
                 "()": "arr_mcp.logging.SecretRedactionFilter",
                 "secrets": secrets,
-            }
+            },
+            "failed_only": {"()": "arr_mcp.logging.FailedRequestsOnly"},
         },
         "formatters": {"plain": {"format": _FORMAT}},
         "handlers": {
@@ -95,7 +109,12 @@ def uvicorn_log_config(secrets: list[str]) -> dict[str, object]:
         "loggers": {
             "uvicorn": {"handlers": ["stderr"], "level": "INFO", "propagate": False},
             "uvicorn.error": {"handlers": ["stderr"], "level": "INFO", "propagate": False},
-            "uvicorn.access": {"handlers": ["stderr"], "level": "INFO", "propagate": False},
+            "uvicorn.access": {
+                "handlers": ["stderr"],
+                "level": "INFO",
+                "propagate": False,
+                "filters": ["failed_only"],
+            },
             "arr_mcp": {"handlers": ["stderr"], "level": "INFO", "propagate": False},
         },
     }

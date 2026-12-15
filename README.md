@@ -139,7 +139,7 @@ Each tool call writes one line to stderr (`docker logs arr-mcp`), with the tool 
 2026-12-14 20:58:09,512 WARNING arr_mcp.tools tool sonarr_delete_episode_file args={"episode_file_id":99} error=ToolError: Sonarr returned HTTP 404: HTTP 404 0.12s identity=owner via bearer
 ```
 
-Arguments are cut at 300 characters. Write tools also log a `write` line with the caller.
+Arguments are cut at 300 characters. Write tools also log a `write` line with the caller. Uvicorn's access lines are kept only for failed requests (HTTP 400 and up), since each tool call already has its own line.
 
 ## 🔒 Security
 
