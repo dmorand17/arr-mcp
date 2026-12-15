@@ -34,11 +34,22 @@ jobs:
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           package=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/arr_mcp/__init__.py)
           echo "pyproject=$version __version__=$package"
-          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null 2>&1; then
-            echo "v$version is already released; nothing to publish."
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          # Exit 0: the tag exists. Exit 2: it does not. Anything else is an error, and
+          # publishing on an error could overwrite a released image, so stop instead.
+          rc=0
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null || rc=$?
+          case "$rc" in
+            0)
+              echo "v$version is already released; nothing to publish."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            2) ;;
+            *)
+              echo "::error::Could not check whether v$version is released (git ls-remote exit $rc)."
+              exit 1
+              ;;
+          esac
           if [ "$version" != "$package" ]; then
             echo "::error::pyproject.toml ($version) and __version__ ($package) differ. Run 'just bump $version'."
             exit 1
