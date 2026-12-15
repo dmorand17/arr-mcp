@@ -183,7 +183,7 @@ The CLI flags `--transport`, `--host`, `--port`, and `--http-path` override thei
 
 ## 📦 Container image
 
-An image is published only when a version is tagged. Pushing `v1.2.3` runs lint and tests, then publishes `ghcr.io/dmorand17/arr-mcp:1.2.3`, `:1.2`, `:sha-<short>` and `:latest`, and makes a GitHub release with that version's notes from `CHANGELOG.md`. A pre-release tag such as `v1.3.0-rc.1` publishes `:1.3.0-rc.1` and leaves `latest` where it is. Pushes to `main` and pull requests only run CI. Images are built for `linux/amd64` and `linux/arm64`. Pin a version in Compose if you don't want `latest` to move:
+An image is published only when a new version reaches `main`. A push to `main` that changes `pyproject.toml` to a version with no release yet runs lint and tests, then publishes `ghcr.io/dmorand17/arr-mcp:1.2.3`, `:1.2`, `:sha-<short>` and `:latest`, tags `v1.2.3` and makes a GitHub release with that version's notes from `CHANGELOG.md`. A pre-release version such as `1.3.0-rc.1` publishes `:1.3.0-rc.1` and leaves `latest` where it is. Other pushes to `main` and pull requests only run CI. Images are built for `linux/amd64` and `linux/arm64`. Pin a version in Compose if you don't want `latest` to move:
 
 ```yaml
 image: ghcr.io/dmorand17/arr-mcp:1.2.3
@@ -206,11 +206,10 @@ just token                    # print a fresh MCP_AUTH_TOKEN
 
 ### Releasing
 
-1. On a branch, run `just bump 0.3.0` (sets the version in `pyproject.toml`, `uv.lock` and `src/arr_mcp/__init__.py`) and rename `## [Unreleased]` in `CHANGELOG.md` to `## [0.3.0] - <date>` above a fresh empty `## [Unreleased]`.
-2. Merge that to `main`.
-3. On an up-to-date `main`, run `just release`. It tags `v0.3.0` and pushes the tag, which tests, publishes the image and makes the GitHub release. Without `just`: `git tag -a v0.3.0 -m v0.3.0 && git push origin v0.3.0`.
+1. On a branch, run `just bump 0.3.0`. It sets the version in `pyproject.toml`, `uv.lock` and `src/arr_mcp/__init__.py`, and moves what is under `## [Unreleased]` in `CHANGELOG.md` to `## [0.3.0] - <today>`. It stops if `[Unreleased]` is empty. Read the changelog before you commit.
+2. Merge that to `main`. The Publish workflow sees a version with no release, tests it, publishes the image, tags `v0.3.0` and creates the GitHub release. There is nothing else to run.
 
-The publish workflow stops if the tag doesn't match the project version.
+The workflow fails if `pyproject.toml` and `__init__.py` disagree, or if the changelog has no section for the version. A push that changes `pyproject.toml` without a new version, such as a dependency update, publishes nothing.
 
 The tests mock Sonarr and Radarr with respx, and cover auth, the OAuth allowlist, and both transports.
 
