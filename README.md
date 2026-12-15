@@ -39,7 +39,7 @@ Clients connect to `https://mcp.example.com` with `Authorization: Bearer <MCP_AU
 
 ## 🛠️ Tools
 
-Write tools add a title, queue a search, turn monitoring on or off, replace one stuck download (remove it from the queue and download client, blocklist the release, search again), delete one episode file, or download one release you picked. Everything else is read-only. `sonarr_delete_episode_file` and `sonarr_grab_release` with `replace_episode_file_id` are the only tools that delete from disk: each removes one episode file by id (to Sonarr's recycle bin if one is set) and both are marked destructive so clients can ask before running them. List results are numbered in a `#` column so you can refer to a row by number. No tool deletes titles from the library, and there are no settings or indexer tools. If only one app is configured, only its tools are registered.
+Write tools add a title, queue a search, turn monitoring on or off, replace one stuck download (remove it from the queue and download client, blocklist the release, search again), delete one episode file, or download one release you picked. Everything else is read-only, including the MDBList list tools. `sonarr_delete_episode_file` and `sonarr_grab_release` with `replace_episode_file_id` are the only tools that delete from disk: each removes one episode file by id (to Sonarr's recycle bin if one is set) and both are marked destructive so clients can ask before running them. List results are numbered in a `#` column so you can refer to a row by number. No tool deletes titles from the library, and there are no settings or indexer tools. If only one app is configured, only its tools are registered.
 
 When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFAULT_ROOT_FOLDER` are used if set. Otherwise a single quality profile or root folder is used as-is, and otherwise the server picks a profile named like `HD-1080p` or `Any`, and the root folder with the most free space. Adding does not start a search unless you set `search_for_missing` or `search_for_movie`. Movies are added with minimum availability `released` unless you pass `announced` or `inCinemas`.
 
@@ -47,6 +47,9 @@ When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFA
 | --- | --- | --- | --- |
 | `sonarr_status` | `radarr_status` | Read | Version and health checks |
 | `sonarr_list_series` | `radarr_list_movies` | Read | Library, with optional title or tvdb/tmdb id filter; `sort=size` ranks shows by space on disk |
+| | `radarr_check_movies` | Read | Check up to 1000 IMDb or TMDb ids against the library in one call: have, wanted, unmonitored, excluded or not in the library |
+| | `mdblist_find_lists` | Read | Find public MDBList lists by name (IMDb Top 250, Rotten Tomatoes, Metacritic and more), or the most liked lists. Needs `MDBLIST_API_KEY` |
+| | `mdblist_list_movies` | Read | Movies on an MDBList list in rank order, each checked against Radarr; `missing_only` keeps the ones you don't have. Needs `MDBLIST_API_KEY` |
 | `sonarr_lookup_series` | `radarr_lookup_movie` | Read | Search by name, returns `tvdbId` / `tmdbId` |
 | `sonarr_list_quality_profiles` | `radarr_list_quality_profiles` | Read | Quality profile ids and names |
 | `sonarr_list_root_folders` | `radarr_list_root_folders` | Read | Root folders and free space |
@@ -68,6 +71,10 @@ When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFA
 | `sonarr_delete_episode_file` | | **Write, destructive** | Delete one episode file from disk by `episodeFileId`; `search_after` queues a re-download |
 | `sonarr_episode_releases` | | Read | Releases the indexers offer for one episode, with sizes. By default lists only those under the large limit, best quality first, so you can pick a smaller copy |
 | `sonarr_grab_release` | | **Write, destructive** | Download the release you picked by `guid` and `indexerId`; `replace_episode_file_id` deletes the large file once Sonarr accepts the grab, so the smaller copy imports in its place |
+
+### Comparing top lists with Radarr
+
+IMDb and Rotten Tomatoes have no public API, so list tools go through [MDBList](https://mdblist.com), which mirrors their top lists, and many others, with IMDb and TMDb ids. Sign in at mdblist.com, copy the free key under Preferences → API Key, and set `MDBLIST_API_KEY`. Then ask for something like "which movies on the IMDb Top 250 don't I have?": the agent finds the list with `mdblist_find_lists` and reads it with `mdblist_list_movies` and `missing_only`. The MDBList tools are listed whenever Radarr is configured; without a key they answer with these setup steps. For ids from anywhere else, `radarr_check_movies` does the same check.
 
 ## 🔌 Clients
 
@@ -159,6 +166,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://mcp.example.com \
 | `MCP_GITHUB_CLIENT_ID` / `_SECRET` / `_ALLOWLIST` | GitHub OAuth | Allowlist is comma-separated usernames. |
 | `MCP_GOOGLE_CLIENT_ID` / `_SECRET` / `_ALLOWLIST` | Google OAuth | Allowlist is comma-separated emails. |
 | `ARR_HTTP_TIMEOUT` | No | Seconds per Sonarr/Radarr call. Default `30`. |
+| `MDBLIST_API_KEY` | For MDBList tools | Free key from mdblist.com, Preferences → API Key. Sent to `api.mdblist.com` as the `apikey` parameter and never logged. |
 
 The CLI flags `--transport`, `--host`, `--port`, and `--http-path` override their variables. Run `arr-mcp --help` for the full list.
 
@@ -186,6 +194,7 @@ The tests mock Sonarr and Radarr with respx, and cover auth, the OAuth allowlist
 ## ⚠️ Limitations
 
 - Sonarr and Radarr only. No Lidarr, Readarr, Prowlarr, or download clients.
+- MDBList lists are read for movies only. Shows on a list are counted and skipped, and MDBList's external (mirrored) list URLs aren't supported yet.
 - One OAuth provider per process. To offer both GitHub and Google, run two deployments on two hostnames.
 
 ## 🤝 Contributing

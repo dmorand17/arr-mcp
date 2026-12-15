@@ -7,6 +7,7 @@ from fastmcp import FastMCP
 from arr_mcp.auth import build_auth
 from arr_mcp.client import ArrClient
 from arr_mcp.config import ConfigError, Settings
+from arr_mcp.mdblist import MdblistClient, register_mdblist
 from arr_mcp.radarr import register_radarr
 from arr_mcp.sonarr import register_sonarr
 from arr_mcp.tool_log import ToolCallLog
@@ -23,8 +24,13 @@ INSTRUCTIONS = (
     "and there are no indexer tools. "
     "Look up a title before adding it, and pass the tvdbId or tmdbId from that lookup. "
     "Quality profile and root folder can be omitted; the tool picks a default and reports it. "
+    "To compare a top list (IMDb, Rotten Tomatoes, Metacritic and others) with the Radarr "
+    "library, find it with mdblist_find_lists, then read it with mdblist_list_movies, using "
+    "missing_only for the movies not yet in Radarr. For ids from anywhere else, use "
+    "radarr_check_movies. "
     "When a result holds more than one movie, series, episode, lookup result, queue item, "
-    "history item, season, episode file, release, quality profile or root folder, present it as a table with one "
+    "history item, season, episode file, release, quality profile, root folder or list, "
+    "present it as a table with one "
     "row per item. Rows in a list share the same keys, so use them as the columns: lead with "
     "the # column, then the title, and leave ids, paths and overviews out unless the user "
     "needs them. When the user names a row by its number, use that row's ids from the result. "
@@ -54,10 +60,13 @@ def build_server(settings: Settings) -> FastMCP:
             default_root=settings.sonarr.default_root_folder,
         )
     if settings.radarr is not None:
+        radarr = ArrClient("Radarr", settings.radarr.url, settings.radarr.api_key, settings.timeout)
         register_radarr(
             mcp,
-            ArrClient("Radarr", settings.radarr.url, settings.radarr.api_key, settings.timeout),
+            radarr,
             default_profile=settings.radarr.default_quality_profile,
             default_root=settings.radarr.default_root_folder,
         )
+        # MDBList lists are compared with the movie library, so they come with Radarr.
+        register_mdblist(mcp, MdblistClient(settings.mdblist_api_key, settings.timeout), radarr)
     return mcp
