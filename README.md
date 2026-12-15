@@ -67,7 +67,7 @@ When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFA
 | `sonarr_series_detail` | | Read | One show's seasons, counts and missing episodes, by name or id |
 | `sonarr_episode_files` | | Read | One show's episode files with size, runtime, quality and a large flag; filter to large files, a minimum size or a season, sort by size |
 | `sonarr_large_episode_files` | | Read | Large episode files across the whole library, largest first. Large means 4 GiB per hour of runtime by default (2 GiB for a 30-minute episode), or a flat `min_size_gib` |
-| | `radarr_largest_movies` | Read | The largest movie files in the library, top 25 by default, with size, GiB per hour, quality and resolution; `min_size_gib` keeps only files at least that big |
+| | `radarr_largest_movies` | Read | The largest movie files in the library, top 25 by default, with size, Rotten Tomatoes, IMDb and Metacritic scores, GiB per hour, quality and resolution; `min_size_gib` keeps only files at least that big, `rt_below` only movies under a Rotten Tomatoes score |
 | | `radarr_movie_releases` | Read | Releases the indexers offer for one movie, newest first (or `sort=size` / `sort=quality`). By default lists only releases the movie's quality profile allows, and `pick` names the smallest of them |
 | `sonarr_episode_releases` | | Read | Releases the indexers offer for one episode, newest first (or `sort=size` / `sort=quality`). By default lists only releases the series' quality profile allows that are under the large limit, and `pick` names the smallest in-profile release |
 | `sonarr_add_series` | `radarr_add_movie` | **Write** | Add by `tvdb_id` / `tmdb_id` or `imdb_id` |
@@ -81,7 +81,7 @@ When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFA
 
 ### Swapping a large file for a smaller copy
 
-Both apps follow the same rule: releases are listed newest first, and `pick` is the smallest release the title's quality profile allows (its quality is in the profile and its custom format score meets the profile's minimum). Ask something like "what are my 25 largest movies?" (`radarr_largest_movies`) or "do I have any large episode files?" (`sonarr_large_episode_files`), then "find a smaller copy of #3": the agent lists releases with `radarr_movie_releases` or `sonarr_episode_releases`. Once you choose one, `radarr_grab_release` with `replace_movie_file_id` (or `sonarr_grab_release` with `replace_episode_file_id`) downloads it and deletes the large file as soon as the app accepts the grab, so the smaller copy imports in its place.
+Both apps follow the same rule: releases are listed newest first, and `pick` is the smallest release the title's quality profile allows (its quality is in the profile and its custom format score meets the profile's minimum). Ask something like "what are my 25 largest movies?" or "which movies over 5 GB score under 50% on Rotten Tomatoes?" (`radarr_largest_movies` with `min_size_gib` and `rt_below`) or "do I have any large episode files?" (`sonarr_large_episode_files`), then "find a smaller copy of #3": the agent lists releases with `radarr_movie_releases` or `sonarr_episode_releases`. Once you choose one, `radarr_grab_release` with `replace_movie_file_id` (or `sonarr_grab_release` with `replace_episode_file_id`) downloads it and deletes the large file as soon as the app accepts the grab, so the smaller copy imports in its place.
 
 ### Comparing top lists with Radarr
 

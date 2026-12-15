@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Movie rows carry Radarr's ratings: `rtScore` (Rotten Tomatoes, 0 to 100), `imdbRating` (0 to 10) and `metacriticScore` (0 to 100). They show in `radarr_largest_movies`, `radarr_list_movies`, `radarr_lookup_movie`, `radarr_cutoff_unmet`, `radarr_check_movies`, `mdblist_list_movies` (movies in the library) and the file rows of the replace and delete tools. A score is null when Radarr has none; Radarr can send 0 for an unrated movie, so 0 reads as no score.
+- `radarr_largest_movies` takes `rt_below`, such as 50, to keep only movies with a Rotten Tomatoes score under that. Movies with no score are left out and counted in `noRtScore`.
+
 ## [0.4.2] - 2026-12-15
 
 ### Changed

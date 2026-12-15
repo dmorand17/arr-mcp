@@ -43,6 +43,7 @@ from arr_mcp.formatting import (
     movie_file_card,
     movie_import_card,
     movie_lookup_card,
+    movie_ratings,
     movie_release,
     page_args,
     profile_card,
@@ -302,22 +303,32 @@ def register_radarr(
 
     @mcp.tool(annotations=READ)
     async def radarr_largest_movies(
-        limit: int | None = None, min_size_gib: float | None = None
+        limit: int | None = None,
+        min_size_gib: float | None = None,
+        rt_below: int | None = None,
     ) -> dict[str, Any]:
         """Read-only. The largest movie files in the Radarr library, largest first.
 
-        Answers "what are my biggest movies". Each row has the title, year,
-        size in GiB (Radarr's GB), runtime, GiB per hour, quality,
-        resolution, codec, release group, movieId and movieFileId. To swap
-        one for a smaller copy, pass its movieId to radarr_movie_releases.
+        Answers "what are my biggest movies" and, with rt_below, "which big
+        movies are badly reviewed". Each row has the title, year, size in GiB
+        (Radarr's GB), Rotten Tomatoes score (rtScore, 0 to 100), IMDb rating
+        (0 to 10), Metacritic score (0 to 100), runtime, GiB per hour,
+        quality, resolution, codec, release group, movieId and movieFileId.
+        A score is null when Radarr has none for that movie. To swap one for
+        a smaller copy, pass its movieId to radarr_movie_releases.
 
         Args:
             limit: Most movies to return. Default 25, at most 200.
             min_size_gib: Keep only files at least this big, such as 20.
+            rt_below: Keep only movies whose Rotten Tomatoes score is below
+                this, such as 50 for movies under 50%. Movies with no score are
+                left out and counted in noRtScore.
         """
         capped = clamp_int(limit, default=25, upper=200, label="limit")
         if min_size_gib is not None and min_size_gib <= 0:
             raise ToolError("min_size_gib must be more than 0")
+        if rt_below is not None and not 1 <= rt_below <= 100:
+            raise ToolError("rt_below must be from 1 to 100")
         movies = as_dicts(await client.get("/movie"), "Movies")
         floor = 0 if min_size_gib is None else min_size_gib * 1024**3
 
@@ -333,6 +344,16 @@ def register_radarr(
             for item in movies
             if library_id(item) is not None and size_of(item) > 0 and size_of(item) >= floor
         ]
+        unscored = 0
+        if rt_below is not None:
+            scored = []
+            for item in sized:
+                score = movie_ratings(item)["rtScore"]
+                if score is None:
+                    unscored += 1
+                elif score < rt_below:
+                    scored.append(item)
+            sized = scored
         sized.sort(key=lambda item: -size_of(item))
         page = sized[:capped]
 
@@ -354,6 +375,8 @@ def register_radarr(
                 "moviesInLibrary": len(movies),
                 "librarySizeGiB": gib(total),
                 "minSizeGiB": min_size_gib,
+                "rtBelow": rt_below,
+                "noRtScore": unscored if rt_below is not None else None,
                 "matched": len(sized),
                 "returned": len(page),
                 "truncated": len(page) < len(sized),

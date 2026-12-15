@@ -8,6 +8,7 @@ from arr_mcp.formatting import (
     choose_root,
     first_row,
     movie_card,
+    movie_ratings,
     queue_card,
     series_card,
     series_lookup_card,
@@ -129,3 +130,26 @@ def test_movie_rows_lead_with_the_title_and_end_with_ids():
     assert keys[:2] == ["title", "year"]
     assert keys[-2:] == ["id", "tmdbId"]
     assert card["sizeGiB"] == 2.0
+
+
+def test_movie_ratings_read_radarr_scores_and_treat_zero_as_none():
+    movie = {
+        "ratings": {
+            "imdb": {"votes": 1200, "value": 6.44, "type": "user"},
+            "tmdb": {"votes": 900, "value": 6.1, "type": "user"},
+            "metacritic": {"votes": 0, "value": 0, "type": "user"},
+            "rottenTomatoes": {"votes": 0, "value": 42, "type": "user"},
+        }
+    }
+    assert movie_ratings(movie) == {"rtScore": 42, "imdbRating": 6.4, "metacriticScore": None}
+    unrated = {"rtScore": None, "imdbRating": None, "metacriticScore": None}
+    assert movie_ratings({}) == unrated
+    assert movie_ratings({"ratings": None}) == unrated
+    assert movie_ratings({"ratings": {"rottenTomatoes": {"value": "85"}}}) == unrated
+    assert movie_ratings({"ratings": {"rottenTomatoes": {"value": True}}}) == unrated
+
+
+def test_movie_card_carries_ratings_and_drops_missing_ones():
+    card = movie_card({"id": 1, "title": "Heat", "ratings": {"rottenTomatoes": {"value": 88}}})
+    assert card["rtScore"] == 88
+    assert "imdbRating" not in card
