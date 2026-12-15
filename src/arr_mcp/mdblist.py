@@ -18,7 +18,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
 from arr_mcp.api import READ
-from arr_mcp.client import ArrClient
+from arr_mcp.client import ArrClient, HttpPool
 from arr_mcp.compare import Wanted, clean_imdb_id, clean_tmdb_id, compare_movies
 from arr_mcp.formatting import clamp_int, drop_none, table_rows
 
@@ -37,7 +37,7 @@ class MdblistClient:
 
     def __init__(self, api_key: str | None, timeout: float, base_url: str = MDBLIST_URL) -> None:
         self._api_key = api_key
-        self._timeout = timeout
+        self.pool = HttpPool(timeout, {"Accept": "application/json"})
         self.base_url = base_url.rstrip("/")
 
     def __repr__(self) -> str:
@@ -61,12 +61,7 @@ class MdblistClient:
             raise ToolError(_NO_KEY)
         query = {**(params or {}), "apikey": self._api_key}
         try:
-            async with httpx.AsyncClient(
-                timeout=self._timeout,
-                follow_redirects=False,
-                headers={"Accept": "application/json"},
-            ) as http:
-                response = await http.get(f"{self.base_url}{path}", params=query)
+            response = await self.pool.client().get(f"{self.base_url}{path}", params=query)
         except httpx.TimeoutException:
             raise ToolError("MDBList timed out") from None
         except httpx.HTTPError:

@@ -38,3 +38,19 @@ async def test_redirects_do_not_include_the_location_header(client: ArrClient):
     assert "302" in message
     assert "super-secret-key" not in message
     assert "evil.example" not in message
+
+
+async def test_calls_share_one_http_client_until_the_pool_is_closed(client: ArrClient):
+    with respx.mock() as router:
+        router.get("http://host/sonarr/api/v3/series").mock(
+            return_value=httpx.Response(200, json=[])
+        )
+        await client.get("/series")
+        first = client.pool.client()
+        await client.get("/series")
+        assert client.pool.client() is first
+        await client.pool.aclose()
+        assert first.is_closed
+        await client.get("/series")
+        assert client.pool.client() is not first
+    await client.pool.aclose()

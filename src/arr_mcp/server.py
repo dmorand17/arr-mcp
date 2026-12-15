@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastmcp import FastMCP
 
 from arr_mcp.auth import build_auth
-from arr_mcp.client import ArrClient
+from arr_mcp.client import ArrClient, HttpPool
 from arr_mcp.config import ConfigError, Settings
 from arr_mcp.mdblist import MdblistClient, register_mdblist
 from arr_mcp.radarr import register_radarr
@@ -45,22 +48,37 @@ def build_server(settings: Settings) -> FastMCP:
             "Configure Sonarr, Radarr, or both. Set SONARR_URL and SONARR_API_KEY, "
             "and/or RADARR_URL and RADARR_API_KEY."
         )
+    pools: list[HttpPool] = []
+
+    @asynccontextmanager
+    async def lifespan(_: FastMCP) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            for pool in pools:
+                await pool.aclose()
+
     mcp = FastMCP(
         name="arr-mcp",
         instructions=INSTRUCTIONS,
         auth=build_auth(settings),
         mask_error_details=True,
+        lifespan=lifespan,
     )
     mcp.add_middleware(ToolCallLog())
     if settings.sonarr is not None:
+        sonarr = ArrClient("Sonarr", settings.sonarr.url, settings.sonarr.api_key, settings.timeout)
+        pools.append(sonarr.pool)
         register_sonarr(
             mcp,
-            ArrClient("Sonarr", settings.sonarr.url, settings.sonarr.api_key, settings.timeout),
+            sonarr,
             default_profile=settings.sonarr.default_quality_profile,
             default_root=settings.sonarr.default_root_folder,
         )
     if settings.radarr is not None:
         radarr = ArrClient("Radarr", settings.radarr.url, settings.radarr.api_key, settings.timeout)
+        mdblist = MdblistClient(settings.mdblist_api_key, settings.timeout)
+        pools += [radarr.pool, mdblist.pool]
         register_radarr(
             mcp,
             radarr,
@@ -68,5 +86,5 @@ def build_server(settings: Settings) -> FastMCP:
             default_root=settings.radarr.default_root_folder,
         )
         # MDBList lists are compared with the movie library, so they come with Radarr.
-        register_mdblist(mcp, MdblistClient(settings.mdblist_api_key, settings.timeout), radarr)
+        register_mdblist(mcp, mdblist, radarr)
     return mcp
