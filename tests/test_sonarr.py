@@ -68,6 +68,8 @@ async def test_registered_tools_mark_writes_and_skip_radarr():
         "sonarr_large_episode_files",
         "sonarr_episode_releases",
         "sonarr_grab_release",
+        "sonarr_season_picks",
+        "sonarr_grab_releases",
         "sonarr_cutoff_unmet",
         "sonarr_blocklist_and_search",
         "sonarr_set_monitored",
@@ -79,6 +81,7 @@ async def test_registered_tools_mark_writes_and_skip_radarr():
         "sonarr_search_missing",
         "sonarr_blocklist_and_search",
         "sonarr_set_monitored",
+        "sonarr_grab_releases",
     ):
         assert by_name[name].description.startswith("WRITE:")
         assert by_name[name].annotations.read_only_hint is False

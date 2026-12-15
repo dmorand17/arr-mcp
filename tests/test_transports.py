@@ -87,7 +87,7 @@ async def test_stdio_lists_tools(tmp_path: Path):
         names = {tool.name for tool in await client.list_tools()}
     assert "sonarr_status" in names
     assert "radarr_add_movie" in names
-    assert len(names) == 46
+    assert len(names) == 48
     _secrets_absent(log_path.read_text(errors="replace"))
 
 
