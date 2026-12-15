@@ -39,7 +39,11 @@ Clients connect to `https://mcp.example.com` with `Authorization: Bearer <MCP_AU
 
 ## 🛠️ Tools
 
-Write tools add a title, queue a search, turn monitoring on or off, replace one stuck download (remove it from the queue and download client, blocklist the release, search again), delete one episode file, or download one release you picked. Everything else is read-only, including the MDBList list tools. `sonarr_delete_episode_file` and `sonarr_grab_release` with `replace_episode_file_id` are the only tools that delete from disk: each removes one episode file by id (to Sonarr's recycle bin if one is set) and both are marked destructive so clients can ask before running them. List results are numbered in a `#` column so you can refer to a row by number. No tool deletes titles from the library, and there are no settings or indexer tools. If only one app is configured, only its tools are registered.
+- **Write tools** add a title, queue a search, turn monitoring on or off, replace one stuck download (remove it from the queue and download client, blocklist the release, search again), delete one episode file, or download one release you picked. Everything else is read-only, including the MDBList list tools.
+- **Destructive tools:** `sonarr_delete_episode_file` and `sonarr_grab_release` with `replace_episode_file_id` are the only tools that delete from disk. Each removes one episode file by id (to Sonarr's recycle bin if one is set), and both are marked destructive so clients can ask before running them.
+- **Limits:** no tool deletes titles from the library, and there are no settings or indexer tools.
+- **Output:** list results are numbered in a `#` column so you can refer to a row by number.
+- **Config:** if only one app is configured, only its tools are registered.
 
 When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFAULT_ROOT_FOLDER` are used if set. Otherwise a single quality profile or root folder is used as-is, and otherwise the server picks a profile named like `HD-1080p` or `Any`, and the root folder with the most free space. Adding does not start a search unless you set `search_for_missing` or `search_for_movie`. Movies are added with minimum availability `released` unless you pass `announced` or `inCinemas`.
 
@@ -63,13 +67,13 @@ When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFA
 | `sonarr_series_detail` | | Read | One show's seasons, counts and missing episodes, by name or id |
 | `sonarr_episode_files` | | Read | One show's episode files with size, runtime, quality and a large flag; filter to large files, a minimum size or a season, sort by size |
 | `sonarr_large_episode_files` | | Read | Large episode files across the whole library, largest first. Large means 4 GiB per hour of runtime by default (2 GiB for a 30-minute episode), or a flat `min_size_gib` |
+| `sonarr_episode_releases` | | Read | Releases the indexers offer for one episode, with sizes. By default lists only those under the large limit, best quality first, so you can pick a smaller copy |
 | `sonarr_add_series` | `radarr_add_movie` | **Write** | Add by `tvdb_id` / `tmdb_id` or `imdb_id` |
 | `sonarr_search` | `radarr_search` | **Write** | Queue a series/episode or movie search |
 | `sonarr_search_missing` | | **Write** | Search the missing episodes of one show, by name |
 | `sonarr_blocklist_and_search` | `radarr_blocklist_and_search` | **Write** | Remove one stuck download, blocklist it, search again |
 | `sonarr_set_monitored` | `radarr_set_monitored` | **Write** | Turn monitoring on or off for a series, a season or a movie |
 | `sonarr_delete_episode_file` | | **Write, destructive** | Delete one episode file from disk by `episodeFileId`; `search_after` queues a re-download |
-| `sonarr_episode_releases` | | Read | Releases the indexers offer for one episode, with sizes. By default lists only those under the large limit, best quality first, so you can pick a smaller copy |
 | `sonarr_grab_release` | | **Write, destructive** | Download the release you picked by `guid` and `indexerId`; `replace_episode_file_id` deletes the large file once Sonarr accepts the grab, so the smaller copy imports in its place |
 
 ### Comparing top lists with Radarr
@@ -186,7 +190,11 @@ Requires Python 3.14+, [uv](https://docs.astral.sh/uv/), and [just](https://just
 just sync                     # install deps
 just run                      # stdio
 just run --transport http     # HTTP on 0.0.0.0:8000 (needs MCP_AUTH_TOKEN)
+just test -k radarr           # tests; extra args pass to pytest
+just fmt                      # apply lint fixes and formatting
 just check                    # lint, tests, compose config, image build, same as CI
+just up                       # start the Compose service (also: down, logs)
+just token                    # print a fresh MCP_AUTH_TOKEN
 ```
 
 The tests mock Sonarr and Radarr with respx, and cover auth, the OAuth allowlist, and both transports.
