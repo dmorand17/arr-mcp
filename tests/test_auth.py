@@ -129,6 +129,19 @@ async def test_static_token_is_accepted_before_the_oauth_exchange(tmp_path):
     assert await auth.verify_token("not-a-jwt") is None
 
 
+async def test_google_token_checks_are_cached(tmp_path):
+    settings = _oauth_settings(
+        tmp_path,
+        oauth_provider="google",
+        google_client_id="client-id",
+        google_client_secret="client-secret-value",
+        google_allowlist=frozenset({"ada@example.com"}),
+    )
+    auth = build_auth(settings)
+    assert isinstance(auth, GoogleProvider)
+    assert auth._token_validator._cache.enabled
+
+
 async def test_static_bearer_carries_provider_scopes(tmp_path):
     """Static bearer must receive the provider's required_scopes so that
     RequireAuthMiddleware does not reject it with 403 insufficient_scope."""

@@ -6,7 +6,10 @@ import logging
 
 from uvicorn.config import Config
 
+from arr_mcp import __version__
+from arr_mcp.cli import log_startup
 from arr_mcp.logging import configure_logging, uvicorn_log_config
+from tests.helpers import make_settings
 
 
 def test_startup_and_access_logs_survive_uvicorn(capsys):
@@ -39,3 +42,13 @@ def test_startup_and_access_logs_survive_uvicorn(capsys):
     assert 'POST / HTTP/1.1" 200' in text
     assert secret not in text
     assert "[redacted]" in text
+
+
+def test_startup_line_names_the_version(caplog):
+    caplog.set_level(logging.INFO, logger="arr_mcp")
+    logging.getLogger("arr_mcp").propagate = True
+    try:
+        log_startup(make_settings())
+    finally:
+        logging.getLogger("arr_mcp").propagate = False
+    assert f"arr-mcp {__version__} transport=stdio" in caplog.text

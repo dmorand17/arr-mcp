@@ -33,6 +33,9 @@ GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/userinfo.profile",
 ]
 CALLBACK_PATH = "/auth/callback"
+# Google checks each token with two calls (tokeninfo, userinfo). Reuse a good result for
+# this long so a burst of requests makes them once. A revoked token still works until then.
+GOOGLE_TOKEN_CACHE_SECONDS = 900
 
 Allow = Callable[[dict[str, object] | None, set[str]], bool]
 LoadToken = Callable[[str], Awaitable[AccessToken | None]]
@@ -149,6 +152,7 @@ def build_oauth(settings: Settings) -> GitHubProvider | GoogleProvider:
         redirect_path=CALLBACK_PATH,
         required_scopes=GOOGLE_SCOPES,
         jwt_signing_key=settings.jwt_signing_key,
+        cache_ttl_seconds=GOOGLE_TOKEN_CACHE_SECONDS,
     )
     install_token_gate(
         google,

@@ -13,6 +13,7 @@ import httpx
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 
+from arr_mcp import __version__
 from tests.helpers import RADARR_KEY, SONARR_KEY, TOKEN
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,7 +125,7 @@ async def test_http_root_lists_tools_and_rejects_missing_bearer(tmp_path: Path):
                 return False
 
         text = _wait_until(_ready, proc, log_path)
-        assert "arr-mcp transport=http" in text
+        assert f"arr-mcp {__version__} transport=http" in text
         assert f"arr-mcp http listening on http://0.0.0.0:{port}/" in text
         assert f"http://0.0.0.0:{port}/mcp" not in text
         _secrets_absent(text)
