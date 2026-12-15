@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-15
+
 ### Changed
 - The startup log line names the running version, such as `arr-mcp 0.4.0 transport=http …`.
 - With Google sign-in, a token that Google has verified is trusted for 15 minutes, so a burst of requests makes the `tokeninfo` and `userinfo` calls once instead of on every request. A token revoked at Google keeps working for up to that long.
