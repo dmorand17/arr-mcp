@@ -61,22 +61,15 @@ logs *args:
 @token:
     openssl rand -hex 32
 
-# Set the version in pyproject.toml, uv.lock and __init__.py (e.g. `just bump 0.3.0`)
+# Set the version in pyproject.toml, uv.lock and __init__.py and date the changelog (e.g. `just bump 0.3.0`). Merging that to main publishes the release
 bump version:
-    uv version {{version}}
-    sed -i.bak 's/^__version__ = ".*"$/__version__ = "{{version}}"/' src/arr_mcp/__init__.py && rm src/arr_mcp/__init__.py.bak
-
-# Tag the current version on main and push the tag, which tests, publishes the image and makes the GitHub release
-release:
     #!/usr/bin/env bash
     set -euo pipefail
-    version=$(uv version --short)
-    git fetch origin main --tags
-    if [ "$(git rev-parse --abbrev-ref HEAD)" != "main" ]; then echo "Switch to main first." >&2; exit 1; fi
-    if [ -n "$(git status --porcelain)" ]; then echo "Commit or stash your changes first." >&2; exit 1; fi
-    if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then echo "main is not the same as origin/main; pull or push first." >&2; exit 1; fi
-    if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then echo "v$version already exists; run 'just bump <next>' first." >&2; exit 1; fi
-    if ! grep -q "^## \[$version\]" CHANGELOG.md; then echo "CHANGELOG.md has no '## [$version]' section." >&2; exit 1; fi
-    git tag -a "v$version" -m "v$version"
-    git push origin "v$version"
-    echo "Pushed v$version. Watch it at https://github.com/dmorand17/arr-mcp/actions/workflows/publish.yml"
+    if ! sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' CHANGELOG.md | grep -q '^- '; then
+        echo "CHANGELOG.md has nothing under [Unreleased]." >&2
+        exit 1
+    fi
+    uv version {{version}}
+    sed -i.bak 's/^__version__ = ".*"$/__version__ = "{{version}}"/' src/arr_mcp/__init__.py && rm src/arr_mcp/__init__.py.bak
+    awk -v v="{{version}}" -v d="$(date +%F)" '{ print } /^## \[Unreleased\]$/ { print ""; print "## [" v "] - " d }' CHANGELOG.md > CHANGELOG.md.new
+    mv CHANGELOG.md.new CHANGELOG.md
