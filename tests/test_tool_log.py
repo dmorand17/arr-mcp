@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 
 import httpx
@@ -81,3 +82,12 @@ async def test_every_description_prefix_matches_its_annotation():
     for tool in tools:
         prefix = "Read-only" if tool.annotations.read_only_hint else "WRITE"
         assert (tool.description or "").startswith(prefix), tool.name
+
+
+async def test_server_declares_its_icon():
+    async with Client(server_for()) as client:
+        icons = client.server_info.icons
+    assert icons and icons[0].mime_type == "image/png"
+    header, _, data = icons[0].src.partition(",")
+    assert header == "data:image/png;base64"
+    assert base64.b64decode(data).startswith(b"\x89PNG")

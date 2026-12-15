@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from importlib.resources import files
 
 from fastmcp import FastMCP
+from mcp.types import Icon
 
 from arr_mcp.auth import build_auth
 from arr_mcp.client import ArrClient, HttpPool
@@ -41,6 +44,12 @@ INSTRUCTIONS = (
 )
 
 
+def _icon() -> Icon:
+    """The project icon as a data URI, so clients can show it without fetching a URL."""
+    data = base64.b64encode((files("arr_mcp") / "icon.png").read_bytes()).decode()
+    return Icon(src=f"data:image/png;base64,{data}", mime_type="image/png", sizes=["128x128"])
+
+
 def build_server(settings: Settings) -> FastMCP:
     """Create the server. HTTP auth comes only from build_auth."""
     if settings.sonarr is None and settings.radarr is None:
@@ -61,6 +70,7 @@ def build_server(settings: Settings) -> FastMCP:
     mcp = FastMCP(
         name="arr-mcp",
         instructions=INSTRUCTIONS,
+        icons=[_icon()],
         auth=build_auth(settings),
         mask_error_details=True,
         lifespan=lifespan,
