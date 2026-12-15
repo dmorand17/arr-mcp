@@ -47,6 +47,17 @@ DELETE = {
 }
 
 
+async def profile_or_empty(client: ArrClient, profile_id: Any) -> dict[str, Any]:
+    """The quality profile for an id, or an empty dict when it cannot be read."""
+    if not isinstance(profile_id, int) or profile_id <= 0:
+        return {}
+    try:
+        profile = await client.get(f"/qualityprofile/{profile_id}")
+    except ToolError:
+        return {}
+    return profile if isinstance(profile, dict) else {}
+
+
 async def system_status(client: ArrClient) -> dict[str, Any]:
     status, health = await asyncio.gather(
         client.get("/system/status"), client.get("/health"), return_exceptions=True

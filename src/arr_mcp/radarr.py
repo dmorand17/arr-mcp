@@ -1,4 +1,4 @@
-"""Radarr tools. Write tools are the add and the search command."""
+"""Radarr tools. Write tools add, search, change monitoring, and replace or delete one file."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
 from arr_mcp.api import (
+    DELETE,
     READ,
     WRITE,
     disk_space,
@@ -16,6 +17,7 @@ from arr_mcp.api import (
     find_queue_item,
     import_history,
     paged_cards,
+    profile_or_empty,
     quality_profiles,
     queue_details,
     remove_and_blocklist,
@@ -34,20 +36,50 @@ from arr_mcp.formatting import (
     choose_root,
     clamp_int,
     drop_none,
+    gib,
     library_id,
     matches,
     movie_card,
+    movie_file_card,
     movie_import_card,
     movie_lookup_card,
     movie_release,
     page_args,
     profile_card,
+    profile_release_card,
+    profile_rules,
+    quality_name,
+    release_in_profile,
+    release_order,
+    release_sort_key,
+    smallest_pick,
     table_rows,
+    truncate,
 )
 
 _AVAILABILITY = {"announced", "inCinemas", "released"}
 # Radarr lookups for titles of movies not in the library, per radarr_check_movies call.
 _CHECK_LOOKUPS = 25
+
+
+_RELEASE_TIMEOUT = 120.0
+
+
+async def _file_and_movie(
+    client: ArrClient, movie_file_id: int
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """One movie file and the movie that holds it."""
+    found = await client.get(f"/moviefile/{movie_file_id}")
+    if not isinstance(found, dict) or library_id(found) is None:
+        raise ToolError(f"Movie file {movie_file_id} is not in Radarr")
+    movie_id = found.get("movieId")
+    movie: Any = {}
+    if isinstance(movie_id, int) and movie_id > 0:
+        try:
+            movie = await client.get(f"/movie/{movie_id}")
+        except ToolError:
+            movie = {}
+    return found, movie if isinstance(movie, dict) else {}
 
 
 def _lookup_term(tmdb_id: int | None, imdb_id: str | None) -> tuple[str, str, Any]:
@@ -267,6 +299,271 @@ def register_radarr(
         page_n, size_n = page_args(page, page_size)
         params = {"page": page_n, "pageSize": size_n, "monitored": True}
         return await paged_cards(client, "/wanted/cutoff", params, "movies", movie_card)
+
+    @mcp.tool(annotations=READ)
+    async def radarr_largest_movies(
+        limit: int | None = None, min_size_gib: float | None = None
+    ) -> dict[str, Any]:
+        """Read-only. The largest movie files in the Radarr library, largest first.
+
+        Answers "what are my biggest movies". Each row has the title, year,
+        size in GiB (Radarr's GB), runtime, GiB per hour, quality,
+        resolution, codec, release group, movieId and movieFileId. To swap
+        one for a smaller copy, pass its movieId to radarr_movie_releases.
+
+        Args:
+            limit: Most movies to return. Default 25, at most 200.
+            min_size_gib: Keep only files at least this big, such as 20.
+        """
+        capped = clamp_int(limit, default=25, upper=200, label="limit")
+        if min_size_gib is not None and min_size_gib <= 0:
+            raise ToolError("min_size_gib must be more than 0")
+        movies = as_dicts(await client.get("/movie"), "Movies")
+        floor = 0 if min_size_gib is None else min_size_gib * 1024**3
+
+        def size_of(movie: dict[str, Any]) -> float:
+            movie_file = movie.get("movieFile")
+            size = movie_file.get("size") if isinstance(movie_file, dict) else None
+            if not (isinstance(size, int | float) and size > 0):
+                size = movie.get("sizeOnDisk")
+            return float(size) if isinstance(size, int | float) and size > 0 else 0.0
+
+        sized = [
+            item
+            for item in movies
+            if library_id(item) is not None and size_of(item) > 0 and size_of(item) >= floor
+        ]
+        sized.sort(key=lambda item: -size_of(item))
+        page = sized[:capped]
+
+        async def file_for(movie: dict[str, Any]) -> dict[str, Any] | None:
+            movie_file = movie.get("movieFile")
+            if isinstance(movie_file, dict) and movie_file.get("id"):
+                return movie_file
+            # Older Radarr builds leave movieFile out of the list; read it for this row.
+            files = as_dicts(
+                await client.get("/moviefile", params={"movieId": library_id(movie)}),
+                "Movie files",
+            )
+            return max(files, key=lambda item: item.get("size") or 0) if files else None
+
+        files = await asyncio.gather(*map(file_for, page))
+        total = sum(size_of(item) for item in movies if library_id(item) is not None)
+        return drop_none(
+            {
+                "moviesInLibrary": len(movies),
+                "librarySizeGiB": gib(total),
+                "minSizeGiB": min_size_gib,
+                "matched": len(sized),
+                "returned": len(page),
+                "truncated": len(page) < len(sized),
+                "movies": table_rows(
+                    [
+                        movie_file_card(movie, found)
+                        for movie, found in zip(page, files, strict=True)
+                    ]
+                ),
+            }
+        )
+
+    @mcp.tool(annotations=DELETE)
+    async def radarr_delete_movie_file(
+        movie_file_id: int, search_after: bool = False
+    ) -> dict[str, Any]:
+        """WRITE, DESTRUCTIVE: delete one movie file from disk through Radarr.
+
+        Only call this after the user has named the movie whose file to
+        delete. It removes the video file (to Radarr's recycle bin if one is
+        set, otherwise for good) and leaves the movie in Radarr. To pick a
+        smaller copy yourself, use radarr_movie_releases and
+        radarr_grab_release with replace_movie_file_id instead, which keeps
+        the file until a new release is accepted. search_after=true queues
+        an automatic search once the file is gone; Radarr can grab a big
+        release again unless the size limits in Settings > Quality rule it
+        out. The result names the movie, size and path that were deleted.
+
+        Args:
+            movie_file_id: movieFileId from radarr_largest_movies.
+            search_after: Queue a search for the movie after the delete.
+        """
+        found, movie = await _file_and_movie(client, movie_file_id)
+        card = movie_file_card(movie, found)
+        await client.delete(f"/moviefile/{movie_file_id}")
+        result = {"deleted": True, **card}
+        movie_id = found.get("movieId") or library_id(movie)
+        if not search_after:
+            if movie.get("monitored"):
+                result["note"] = "The movie stays monitored, so Radarr may download it again."
+            return result
+        if not movie_id:
+            return {**result, "searchQueued": False, "note": "Radarr named no movie to search"}
+        command = await run_command(client, {"name": "MoviesSearch", "movieIds": [movie_id]})
+        return {**result, "searchQueued": True, "commandId": command.get("commandId")}
+
+    @mcp.tool(annotations=READ)
+    async def radarr_movie_releases(
+        movie_id: int,
+        sort: str = "age",
+        include_outside_profile: bool = False,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Read-only. Releases the indexers offer for one movie, newest first, with the smallest pick.
+
+        Answers "is there a smaller copy of this movie to download". Radarr
+        searches its indexers, which can take a minute. Grabs nothing. A
+        release is inProfile when the movie's quality profile allows its
+        quality and its custom format score meets the profile's minimum.
+        By default only those are listed. Rows come newest first (sort=age),
+        smallest first (sort=size) or best first by Radarr's quality ranking
+        (sort=quality). Each has the release name, size in GiB, GiB per
+        hour, inProfile, smallerThanCurrent, quality, protocol, indexer,
+        seeders, age in days and Radarr's first reason for not grabbing it
+        on its own (a smaller copy is usually rejected as not an upgrade,
+        which radarr_grab_release handles). pick is the smallest in-profile
+        release, with its row number: offer that one first. Hand the guid
+        and indexerId of the row the user picks, with the movieId, to
+        radarr_grab_release soon after: Radarr only keeps search results
+        for a short while.
+
+        Args:
+            movie_id: Radarr movie id (movieId from radarr_largest_movies).
+            sort: age (newest first, the default), size (smallest first) or quality.
+            include_outside_profile: Also list releases the profile does not allow, after the rest.
+            limit: Most releases to return. Default 25, at most 100.
+        """
+        order = release_order(sort)
+        capped = clamp_int(limit, default=25, upper=100, label="limit")
+        movie = await client.get(f"/movie/{movie_id}")
+        if not isinstance(movie, dict) or library_id(movie) is None:
+            raise ToolError(f"Movie {movie_id} is not in Radarr")
+        profile, found = await asyncio.gather(
+            profile_or_empty(client, movie.get("qualityProfileId")),
+            client.get("/release", params={"movieId": movie_id}, timeout=_RELEASE_TIMEOUT),
+        )
+        allowed, min_score, profile_name = profile_rules(profile)
+        releases = as_dicts(found, "Releases")
+        current = movie.get("movieFile") if isinstance(movie.get("movieFile"), dict) else None
+        current_card = movie_file_card(movie, current) if current or movie.get("hasFile") else {}
+        current_size = (current or {}).get("size") or movie.get("sizeOnDisk") or None
+        minutes = current_card.get("runtimeMinutes") or (
+            movie.get("runtime") if isinstance(movie.get("runtime"), int) else None
+        )
+        cards = [
+            (
+                item,
+                profile_release_card(
+                    item, minutes, release_in_profile(item, allowed, min_score), current_size
+                ),
+            )
+            for item in releases
+        ]
+        in_profile = [pair for pair in cards if pair[1]["inProfile"]]
+        kept = cards if include_outside_profile else list(in_profile)
+        kept.sort(key=lambda pair: (not pair[1]["inProfile"], *release_sort_key(pair[0], order)))
+        page = kept[:capped]
+        rows = table_rows([card for _, card in page])
+        pick = smallest_pick(in_profile, page, rows)
+        result = drop_none(
+            {
+                "title": movie.get("title"),
+                "year": movie.get("year"),
+                "movieId": movie_id,
+                "qualityProfile": profile_name,
+                "minFormatScore": min_score or None,
+                "current": {
+                    key: value
+                    for key, value in current_card.items()
+                    if key in {"sizeGiB", "gibPerHour", "quality", "movieFileId"}
+                }
+                or None,
+                "sort": order,
+                "releasesFound": len(releases),
+                "inProfile": len(in_profile),
+                "pick": pick,
+                "returned": len(page),
+                "truncated": len(page) < len(kept),
+                "releases": rows,
+            }
+        )
+        if not in_profile:
+            result["note"] = "No release fits the quality profile right now."
+        elif pick and pick.get("smallerThanCurrent") is False:
+            result["note"] = "No in-profile release is smaller than the file on disk."
+        return result
+
+    @mcp.tool(annotations=DELETE)
+    async def radarr_grab_release(
+        guid: str,
+        indexer_id: int,
+        movie_id: int | None = None,
+        replace_movie_file_id: int | None = None,
+    ) -> dict[str, Any]:
+        """WRITE, DESTRUCTIVE with replace_movie_file_id: download one release the user picked.
+
+        Only call this for a release the user has chosen from
+        radarr_movie_releases, passing that row's guid and indexerId and the
+        movie_id. Radarr sends it to the download client. Radarr will not
+        import a smaller copy over a file it ranks as good or better, so to
+        replace a large file pass replace_movie_file_id as well: once Radarr
+        accepts the grab, that file is deleted (to Radarr's recycle bin if
+        one is set, otherwise for good) so the new copy can import in its
+        place. If the download then fails, the movie has no file until
+        another one comes in. Nothing is deleted when the grab fails, or
+        when Radarr says the release is for another movie.
+
+        Args:
+            guid: guid of the release, from radarr_movie_releases.
+            indexer_id: indexerId of the release, from radarr_movie_releases.
+            movie_id: The movie the release is for, from radarr_movie_releases.
+            replace_movie_file_id: The large file this release replaces.
+        """
+        if not guid or not guid.strip():
+            raise ToolError("guid is required")
+        old: dict[str, Any] | None = None
+        old_movie: dict[str, Any] = {}
+        if replace_movie_file_id is not None:
+            old, old_movie = await _file_and_movie(client, replace_movie_file_id)
+            owner = old.get("movieId") or library_id(old_movie)
+            if movie_id is not None and owner and owner != movie_id:
+                raise ToolError(
+                    f"Movie file {replace_movie_file_id} belongs to movie {owner}, not {movie_id}"
+                )
+            movie_id = movie_id or owner
+        body: dict[str, Any] = {"guid": guid, "indexerId": indexer_id}
+        if movie_id:
+            body["movieId"] = movie_id
+        grabbed = await client.post("/release", json=body)
+        grabbed = grabbed if isinstance(grabbed, dict) else {}
+        result: dict[str, Any] = {
+            "grabbed": True,
+            **drop_none(
+                {
+                    "release": truncate(grabbed.get("title"), 120),
+                    "sizeGiB": gib(grabbed.get("size")) if grabbed.get("size") else None,
+                    "quality": quality_name(grabbed),
+                    "indexer": grabbed.get("indexer"),
+                    "protocol": grabbed.get("protocol"),
+                    "movieId": movie_id,
+                }
+            ),
+        }
+        if old is None:
+            return result
+        mapped = {
+            value
+            for value in (grabbed.get("mappedMovieId"), grabbed.get("movieId"))
+            if isinstance(value, int) and value > 0
+        }
+        card = movie_file_card(old_movie, old)
+        if movie_id and mapped and movie_id not in mapped:
+            return {
+                **result,
+                "replaced": False,
+                "kept": card,
+                "note": "Radarr says this release is for another movie, so the file was kept.",
+            }
+        await client.delete(f"/moviefile/{replace_movie_file_id}")
+        return {**result, "replaced": True, "deleted": card}
 
     @mcp.tool(annotations=WRITE)
     async def radarr_blocklist_and_search(queue_id: int, force: bool = False) -> dict[str, Any]:

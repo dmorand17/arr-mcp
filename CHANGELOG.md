@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `radarr_largest_movies` lists the largest movie files in the library, top 25 by default, with size, runtime, GiB per hour, quality, resolution, codec, release group, `movieId` and `movieFileId`. `min_size_gib` keeps only files at least that big.
+- `radarr_movie_releases` lists the releases the indexers offer for one movie, newest first, or smallest first with `sort=size`. A release is `inProfile` when the movie's quality profile allows its quality and its custom format score meets the profile's minimum; by default only those are listed. Each row says whether it is smaller than the file on disk, and `pick` names the smallest in-profile release.
+- `radarr_grab_release` downloads one release by `guid` and `indexerId`. With `replace_movie_file_id` it deletes that file once Radarr accepts the grab, so a smaller copy can import in its place, and keeps the file when Radarr says the release is for another movie.
+- `radarr_delete_movie_file` deletes one movie file from disk by its `movieFileId`, leaving the movie in Radarr. `search_after` queues an automatic search for a new copy.
+
+### Changed
+- `sonarr_episode_releases` follows the same rule as `radarr_movie_releases`: rows come newest first by default (`sort=size` for smallest first, `sort=quality` for the old order), each row says whether the series' quality profile allows it (`inProfile`) and whether it is smaller than the file on disk, and `pick` names the smallest in-profile release. By default it lists releases that are both in the profile and under the large limit; `include_outside_profile` adds the rest.
+- Server instructions ask clients to offer the `pick` release first when replacing a large file.
+
 ## [0.3.0] - 2026-12-15
 
 ### Changed
