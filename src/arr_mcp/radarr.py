@@ -429,7 +429,7 @@ def register_radarr(
             movie_id: Radarr movie id (movieId from radarr_largest_movies).
             sort: age (newest first, the default), size (smallest first) or quality.
             include_outside_profile: Also list releases the profile does not allow, after the rest.
-            limit: Most releases to return. Default 25, at most 100.
+            limit: Most releases to return. Default 25, at most 100. Leave it unset unless the user named a number.
         """
         order = release_order(sort)
         capped = clamp_int(limit, default=25, upper=100, label="limit")
