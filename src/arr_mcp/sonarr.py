@@ -674,7 +674,7 @@ def register_sonarr(
             include_larger: Also list releases over the limit, after the ones that fit.
             sort: age (newest first, the default), size (smallest first) or quality.
             include_outside_profile: Also list releases the profile does not allow, after the rest.
-            limit: Most releases to return. Default 25, at most 100.
+            limit: Most releases to return. Default 25, at most 100. Leave it unset unless the user named a number.
         """
         if (episode_file_id is None) == (episode_id is None):
             raise ToolError("Pass exactly one of episode_file_id or episode_id")
