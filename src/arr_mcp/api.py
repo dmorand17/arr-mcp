@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import timezone
 from typing import Any
@@ -11,6 +12,7 @@ from fastmcp.exceptions import ToolError
 from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
     as_dicts,
+    command_card,
     disk_card,
     first_row,
     history_moment,
@@ -46,15 +48,19 @@ DELETE = {
 
 
 async def system_status(client: ArrClient) -> dict[str, Any]:
-    status = await client.get("/system/status")
+    status, health = await asyncio.gather(
+        client.get("/system/status"), client.get("/health"), return_exceptions=True
+    )
+    if isinstance(status, BaseException):
+        raise status
     if not isinstance(status, dict):
         raise ToolError(f"{client.app} status response was not an object")
-    try:
-        health = await client.get("/health")
-    except ToolError as exc:
+    if isinstance(health, ToolError):
         card = status_card(client.app, status, [])
-        card["healthError"] = str(exc)
+        card["healthError"] = str(health)
         return card
+    if isinstance(health, BaseException):
+        raise health
     issues = health if isinstance(health, list) else []
     return status_card(client.app, status, [item for item in issues if isinstance(item, dict)])
 
@@ -71,6 +77,18 @@ async def root_folders(client: ArrClient) -> dict[str, Any]:
     return {"rootFolders": table_rows([root_card(folder) for folder in folders])}
 
 
+async def paged_cards(
+    client: ArrClient,
+    path: str,
+    params: dict[str, Any],
+    key: str,
+    card: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    """One page of a paged endpoint as a table under key, with the paging fields."""
+    records, paging = page_records(await client.get(path, params=params))
+    return {**paging, key: table_rows([card(record) for record in records], first_row(paging))}
+
+
 async def download_queue(
     client: ArrClient,
     *,
@@ -84,13 +102,16 @@ async def download_queue(
         "page": page,
         "pageSize": page_size,
         include_param: True,
+        **(extra_params or {}),
     }
-    if extra_params:
-        params.update(extra_params)
-    payload = await client.get("/queue", params=params)
-    records, paging = page_records(payload)
-    cards = [queue_card(record, parent_key=parent_key) for record in records]
-    return {**paging, "records": table_rows(cards, first_row(paging))}
+    return await paged_cards(
+        client, "/queue", params, "records", lambda r: queue_card(r, parent_key=parent_key)
+    )
+
+
+async def run_command(client: ArrClient, body: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    """Queue an *arr command and return its card."""
+    return command_card(await client.post("/command", json=body), **extra)
 
 
 # downloadFolderImported is 3 in both Radarr's and Sonarr's history event enums.
@@ -141,12 +162,23 @@ async def import_history(
 
 async def disk_space(client: ArrClient) -> dict[str, Any]:
     """Free space for each root folder, matched to the disk it sits on."""
-    folders = as_dicts(await client.get("/rootfolder"), "Root folders")
-    try:
-        disks = as_dicts(await client.get("/diskspace"), "Disk space")
-        disk_error = None
-    except ToolError as exc:
-        disks, disk_error = [], str(exc)
+    folders_payload, disks_payload = await asyncio.gather(
+        client.get("/rootfolder"), client.get("/diskspace"), return_exceptions=True
+    )
+    if isinstance(folders_payload, BaseException):
+        raise folders_payload
+    folders = as_dicts(folders_payload, "Root folders")
+    disk_error = None
+    disks: list[dict[str, Any]] = []
+    if isinstance(disks_payload, ToolError):
+        disk_error = str(disks_payload)
+    elif isinstance(disks_payload, BaseException):
+        raise disks_payload
+    else:
+        try:
+            disks = as_dicts(disks_payload, "Disk space")
+        except ToolError as exc:
+            disk_error = str(exc)
     cards = [disk_card(folder, disks) for folder in folders if folder.get("path")]
     result: dict[str, Any] = {
         "rootFolders": table_rows(cards),
@@ -184,8 +216,7 @@ def stuck_downloads(records: list[dict[str, Any]], *, parent_key: str) -> dict[s
         if key:
             by_download[key] = card
         cards.append(card)
-    total = sum(1 for record in records if record)
-    return {"queueTotal": total, "stuck": len(cards), "downloads": table_rows(cards)}
+    return {"queueTotal": len(records), "stuck": len(cards), "downloads": table_rows(cards)}
 
 
 def find_queue_item(records: list[dict[str, Any]], queue_id: int, app: str) -> dict[str, Any]:

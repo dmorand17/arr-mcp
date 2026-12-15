@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastmcp import FastMCP
@@ -14,32 +15,32 @@ from arr_mcp.api import (
     download_queue,
     find_queue_item,
     import_history,
+    paged_cards,
     quality_profiles,
     queue_details,
     remove_and_blocklist,
     root_folders,
+    run_command,
     stuck_downloads,
     system_status,
 )
-from arr_mcp.auth.identity import log_write
 from arr_mcp.client import ArrClient
 from arr_mcp.compare import compare_movies, wanted_from_ids
 from arr_mcp.formatting import (
     as_dicts,
     calendar_range,
+    capped_table,
     choose_profile,
     choose_root,
     clamp_int,
-    command_card,
     drop_none,
-    first_row,
     library_id,
     matches,
     movie_card,
     movie_import_card,
     movie_lookup_card,
     movie_release,
-    page_records,
+    page_args,
     profile_card,
     table_rows,
 )
@@ -90,14 +91,7 @@ def register_radarr(
         capped = clamp_int(limit, default=40, upper=100, label="limit")
         movies = as_dicts(await client.get("/movie"), "Movies")
         matched = [item for item in movies if matches(item, query, ("title",), ("tmdbId", "id"))]
-        page = matched[:capped]
-        return {
-            "total": len(movies),
-            "matched": len(matched),
-            "returned": len(page),
-            "truncated": len(page) < len(matched),
-            "movies": table_rows([movie_card(item) for item in page]),
-        }
+        return capped_table(matched, capped, "movies", movie_card, total=len(movies))
 
     @mcp.tool(annotations=READ)
     async def radarr_check_movies(
@@ -151,13 +145,7 @@ def register_radarr(
         found = as_dicts(
             await client.get("/movie/lookup", params={"term": _search_term(term)}), "Lookup"
         )
-        page = found[:capped]
-        return {
-            "matched": len(found),
-            "returned": len(page),
-            "truncated": len(page) < len(found),
-            "results": table_rows([movie_lookup_card(item) for item in page]),
-        }
+        return capped_table(found, capped, "results", movie_lookup_card)
 
     @mcp.tool(annotations=READ)
     async def radarr_list_quality_profiles() -> dict[str, Any]:
@@ -172,11 +160,12 @@ def register_radarr(
     @mcp.tool(annotations=READ)
     async def radarr_queue(page: int | None = None, page_size: int | None = None) -> dict[str, Any]:
         """Read-only. Items in the Radarr download queue."""
+        page_n, size_n = page_args(page, page_size)
         return await download_queue(
             client,
             parent_key="movie",
-            page=clamp_int(page, default=1, upper=1000, label="page"),
-            page_size=clamp_int(page_size, default=20, upper=50, label="page_size"),
+            page=page_n,
+            page_size=size_n,
             include_param="includeMovie",
         )
 
@@ -185,23 +174,15 @@ def register_radarr(
         page: int | None = None, page_size: int | None = None
     ) -> dict[str, Any]:
         """Read-only. Monitored movies that are wanted and still missing a file."""
-        page_n = clamp_int(page, default=1, upper=1000, label="page")
-        size_n = clamp_int(page_size, default=20, upper=50, label="page_size")
-        payload = await client.get(
-            "/wanted/missing",
-            params={
-                "page": page_n,
-                "pageSize": size_n,
-                "sortKey": "digitalRelease",
-                "sortDirection": "descending",
-                "monitored": True,
-            },
-        )
-        records, paging = page_records(payload)
-        return {
-            **paging,
-            "movies": table_rows([movie_release(item) for item in records], first_row(paging)),
+        page_n, size_n = page_args(page, page_size)
+        params = {
+            "page": page_n,
+            "pageSize": size_n,
+            "sortKey": "digitalRelease",
+            "sortDirection": "descending",
+            "monitored": True,
         }
+        return await paged_cards(client, "/wanted/missing", params, "movies", movie_release)
 
     @mcp.tool(annotations=READ)
     async def radarr_calendar(
@@ -283,19 +264,9 @@ def register_radarr(
         page: int | None = None, page_size: int | None = None
     ) -> dict[str, Any]:
         """Read-only. Monitored movies with a file below their quality profile's cutoff."""
-        payload = await client.get(
-            "/wanted/cutoff",
-            params={
-                "page": clamp_int(page, default=1, upper=1000, label="page"),
-                "pageSize": clamp_int(page_size, default=20, upper=50, label="page_size"),
-                "monitored": True,
-            },
-        )
-        records, paging = page_records(payload)
-        return {
-            **paging,
-            "movies": table_rows([movie_card(item) for item in records], first_row(paging)),
-        }
+        page_n, size_n = page_args(page, page_size)
+        params = {"page": page_n, "pageSize": size_n, "monitored": True}
+        return await paged_cards(client, "/wanted/cutoff", params, "movies", movie_card)
 
     @mcp.tool(annotations=WRITE)
     async def radarr_blocklist_and_search(queue_id: int, force: bool = False) -> dict[str, Any]:
@@ -310,7 +281,6 @@ def register_radarr(
             queue_id: queueId from radarr_stuck_downloads.
             force: Replace the download even if it has no warning or error.
         """
-        log_write("radarr_blocklist_and_search")
         records = await queue_details(client, {"includeMovie": True})
         record = find_queue_item(records, queue_id, "Radarr")
         movie = record.get("movie") if isinstance(record.get("movie"), dict) else {}
@@ -326,10 +296,8 @@ def register_radarr(
         }
         if not movie_id:
             return {**result, "queued": False, "note": "Radarr did not say which movie this was"}
-        queued = await client.post(
-            "/command", json={"name": "MoviesSearch", "movieIds": [movie_id]}
-        )
-        return {**command_card(queued if isinstance(queued, dict) else {}), **result}
+        queued = await run_command(client, {"name": "MoviesSearch", "movieIds": [movie_id]})
+        return {**queued, **result}
 
     @mcp.tool(annotations=WRITE)
     async def radarr_set_monitored(movie_id: int, monitored: bool) -> dict[str, Any]:
@@ -342,7 +310,6 @@ def register_radarr(
             movie_id: Radarr movie id from radarr_list_movies.
             monitored: True to monitor, false to stop.
         """
-        log_write("radarr_set_monitored")
         movie = await client.get(f"/movie/{movie_id}")
         if not isinstance(movie, dict) or library_id(movie) is None:
             raise ToolError(f"Movie {movie_id} is not in Radarr")
@@ -390,7 +357,6 @@ def register_radarr(
             minimum_availability: When Radarr may grab a release: announced, inCinemas, or released.
             search_for_movie: Search for the movie after adding.
         """
-        log_write("radarr_add_movie")
         availability = (minimum_availability or "released").strip()
         if availability not in _AVAILABILITY:
             allowed = ", ".join(sorted(_AVAILABILITY))
@@ -426,8 +392,11 @@ def register_radarr(
         existing = library_id(match)
         if existing is not None:
             return already(existing, match)
-        profiles = as_dicts(await client.get("/qualityprofile"), "Quality profiles")
-        folders = as_dicts(await client.get("/rootfolder"), "Root folders")
+        profiles_payload, folders_payload = await asyncio.gather(
+            client.get("/qualityprofile"), client.get("/rootfolder")
+        )
+        profiles = as_dicts(profiles_payload, "Quality profiles")
+        folders = as_dicts(folders_payload, "Root folders")
         profile = choose_profile(
             profiles, quality_profile_id, default_profile, "RADARR_DEFAULT_QUALITY_PROFILE"
         )
@@ -478,10 +447,6 @@ def register_radarr(
         This asks Radarr to search for a release. It does not delete anything
         or change settings.
         """
-        log_write("radarr_search")
-        queued = await client.post(
-            "/command", json={"name": "MoviesSearch", "movieIds": [movie_id]}
+        return await run_command(
+            client, {"name": "MoviesSearch", "movieIds": [movie_id]}, movieId=movie_id
         )
-        if not isinstance(queued, dict):
-            queued = {}
-        return command_card(queued, movieId=movie_id)

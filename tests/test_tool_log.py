@@ -58,3 +58,26 @@ def test_long_arguments_are_cut_to_one_line():
     assert text.endswith("...")
     assert format_arguments(None) == "{}"
     assert format_arguments({"query": "two\nlines"}) == '{"query":"two\\nlines"}'
+
+
+async def test_only_tools_that_change_the_server_get_a_write_line(caplog):
+    caplog.set_level(logging.INFO)
+    with respx.mock() as router:
+        router.get(f"{SONARR}/series/lookup").mock(return_value=httpx.Response(200, json=[]))
+        router.get(f"{SONARR}/episodefile/99").mock(return_value=httpx.Response(404))
+        async with Client(server_for(radarr=None)) as client:
+            await client.call_tool("sonarr_lookup_series", {"term": "the wire"})
+            assert "write " not in caplog.text
+            await client.call_tool(
+                "sonarr_delete_episode_file", {"episode_file_id": 99}, raise_on_error=False
+            )
+    assert "write sonarr_delete_episode_file identity=local" in caplog.text
+
+
+async def test_every_description_prefix_matches_its_annotation():
+    async with Client(server_for()) as client:
+        tools = await client.list_tools()
+    assert tools
+    for tool in tools:
+        prefix = "Read-only" if tool.annotations.read_only_hint else "WRITE"
+        assert (tool.description or "").startswith(prefix), tool.name
