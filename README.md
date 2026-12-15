@@ -172,7 +172,7 @@ The CLI flags `--transport`, `--host`, `--port`, and `--http-path` override thei
 
 ## 📦 Container image
 
-Pushes to `main` publish `ghcr.io/dmorand17/arr-mcp:latest` and `:sha-<short>`. Tags `v1.2.3` also publish `:1.2.3` and `:1.2`. Images are built for `linux/amd64` and `linux/arm64`. Pin a version in Compose if you don't want `latest` to move:
+An image is published only when a version is tagged. Pushing `v1.2.3` runs lint and tests, then publishes `ghcr.io/dmorand17/arr-mcp:1.2.3`, `:1.2`, `:sha-<short>` and `:latest`, and makes a GitHub release with that version's notes from `CHANGELOG.md`. A pre-release tag such as `v1.3.0-rc.1` publishes `:1.3.0-rc.1` and leaves `latest` where it is. Pushes to `main` and pull requests only run CI. Images are built for `linux/amd64` and `linux/arm64`. Pin a version in Compose if you don't want `latest` to move:
 
 ```yaml
 image: ghcr.io/dmorand17/arr-mcp:1.2.3
@@ -188,6 +188,14 @@ just run                      # stdio
 just run --transport http     # HTTP on 0.0.0.0:8000 (needs MCP_AUTH_TOKEN)
 just check                    # lint, tests, compose config, image build, same as CI
 ```
+
+### Releasing
+
+1. On a branch, run `just bump 0.3.0` (sets the version in `pyproject.toml`, `uv.lock` and `src/arr_mcp/__init__.py`) and rename `## [Unreleased]` in `CHANGELOG.md` to `## [0.3.0] - <date>` above a fresh empty `## [Unreleased]`.
+2. Merge that to `main`.
+3. On an up-to-date `main`, run `just release`. It tags `v0.3.0` and pushes the tag, which tests, publishes the image and makes the GitHub release. Without `just`: `git tag -a v0.3.0 -m v0.3.0 && git push origin v0.3.0`.
+
+The publish workflow stops if the tag doesn't match the project version.
 
 The tests mock Sonarr and Radarr with respx, and cover auth, the OAuth allowlist, and both transports.
 

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 ### Added
 - `radarr_check_movies` checks up to 1000 IMDb or TMDb ids against the Radarr library in one call. Each row says have, wanted, unmonitored, excluded (on the import list exclusions) or notInLibrary, the summary counts them, and `missing_only` keeps the gaps. Titles of movies not in the library are looked up, up to 25 per call.
 - `mdblist_find_lists` searches public MDBList lists by name (IMDb Top 250, Rotten Tomatoes, Metacritic and others) or lists the most liked ones. `mdblist_list_movies` reads a list in rank order and checks each movie against Radarr, with `missing_only` for the movies you don't have. Both need the new optional `MDBLIST_API_KEY`, and answer with setup steps when it isn't set.
@@ -32,6 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Limitations section in the README.
 
 ### Changed
+- The container image is published only when a version is tagged (`v1.2.3`), after lint and tests pass, and each version gets a GitHub release with its changelog notes. Pushes to `main` no longer publish an image.
 - GitHub Actions pinned to commit SHAs.
 - List results (movies, series, episodes, lookups, queue, history, missing, calendar, cutoff, stuck downloads, seasons, quality profiles, root folders, disk space) give every row the same keys, with `null` for an empty field, so a client can lay them out as a table.
 - Rows lead with the title and the fields a person reads, and put ids and paths last.
