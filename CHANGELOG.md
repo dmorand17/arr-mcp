@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+### Changed
+- Calls to Sonarr, Radarr and MDBList reuse one HTTP connection pool per service instead of opening a new connection for each request. The pools close when the server stops.
+- Independent requests run together: status and health, disk space, the quality profile and root folder lookups when adding a title, an episode file and its episodes, and the library and exclusions reads in `radarr_check_movies` and `mdblist_list_movies`.
+- The `write` log line for tools that change the server is now written by the tool call log from each tool's read-only annotation, before the arguments are checked, so a write call that fails validation is still logged.
+- Requires fastmcp 4.2.9.
+- README tools section is split into bullets, and `just logs` takes extra arguments.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
