@@ -8,6 +8,31 @@ import httpx
 from fastmcp.exceptions import ToolError
 
 
+class HttpPool:
+    """One httpx client for an upstream, so calls reuse connections.
+
+    It is built on first use, so it belongs to the event loop that is running then,
+    and aclose() drops it so the next call builds a new one.
+    """
+
+    def __init__(self, timeout: float, headers: dict[str, str]) -> None:
+        self._timeout = timeout
+        self._headers = headers
+        self._http: httpx.AsyncClient | None = None
+
+    def client(self) -> httpx.AsyncClient:
+        if self._http is None:
+            self._http = httpx.AsyncClient(
+                timeout=self._timeout, follow_redirects=False, headers=self._headers
+            )
+        return self._http
+
+    async def aclose(self) -> None:
+        http, self._http = self._http, None
+        if http is not None:
+            await http.aclose()
+
+
 class ArrClient:
     """Call one *arr app. The API key is sent as X-Api-Key and never logged here."""
 
@@ -16,6 +41,7 @@ class ArrClient:
         self.base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._timeout = timeout
+        self.pool = HttpPool(timeout, {"X-Api-Key": api_key, "Accept": "application/json"})
 
     def __repr__(self) -> str:
         return f"ArrClient(app={self.app!r}, base_url={self.base_url!r})"
@@ -66,15 +92,15 @@ class ArrClient:
         json: dict[str, Any] | None = None,
         timeout: float | None = None,
     ) -> Any:
-        headers = {"X-Api-Key": self._api_key, "Accept": "application/json"}
         url = self._url(path)
         try:
-            async with httpx.AsyncClient(
+            response = await self.pool.client().request(
+                method,
+                url,
+                params=params,
+                json=json,
                 timeout=max(self._timeout, timeout or 0),
-                follow_redirects=False,
-                headers=headers,
-            ) as http:
-                response = await http.request(method, url, params=params, json=json)
+            )
         except httpx.TimeoutException:
             raise ToolError(f"{self.app} timed out at {self.base_url}") from None
         except httpx.HTTPError:

@@ -9,7 +9,7 @@ from typing import Any
 
 from fastmcp.server.middleware import Middleware
 
-from arr_mcp.auth.identity import caller
+from arr_mcp.auth.identity import caller, log_write
 
 logger = logging.getLogger("arr_mcp.tools")
 
@@ -40,8 +40,23 @@ def _identity() -> str:
         return "unknown"
 
 
+async def _changes_server(context: Any, name: str) -> bool:
+    """True when the tool is annotated as not read-only."""
+    try:
+        tool = await context.fastmcp_context.fastmcp.get_tool(name)
+    except Exception:
+        return False
+    return (
+        tool is not None
+        and tool.annotations is not None
+        and tool.annotations.read_only_hint is False
+    )
+
+
 class ToolCallLog(Middleware):
     """One log line per tool call, at info, or at warning when the call fails.
+
+    Tools that are not read-only also get a `write` line with the caller before they run.
 
     API keys and the bearer token never reach a tool's arguments, and the
     arr_mcp handler redacts them from every line anyway.
@@ -51,6 +66,8 @@ class ToolCallLog(Middleware):
         name = getattr(context.message, "name", "?")
         args = format_arguments(getattr(context.message, "arguments", None))
         who = _identity()
+        if await _changes_server(context, name):
+            log_write(name)
         started = time.perf_counter()
         try:
             result = await call_next(context)

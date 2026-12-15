@@ -17,24 +17,25 @@ from arr_mcp.api import (
     download_queue,
     find_queue_item,
     import_history,
+    paged_cards,
     quality_profiles,
     queue_details,
     remove_and_blocklist,
     root_folders,
+    run_command,
     stuck_downloads,
     system_status,
 )
-from arr_mcp.auth.identity import log_write
 from arr_mcp.client import ArrClient
 from arr_mcp.formatting import (
     DEFAULT_GIB_PER_HOUR,
     as_dicts,
     calendar_episode,
     calendar_range,
+    capped_table,
     choose_profile,
     choose_root,
     clamp_int,
-    command_card,
     cutoff_episode,
     drop_none,
     episode_code,
@@ -42,14 +43,13 @@ from arr_mcp.formatting import (
     episode_import_card,
     episode_span,
     file_minutes,
-    first_row,
     gib,
     history_moment,
     large_limit_bytes,
     library_id,
     matches,
     missing_episode,
-    page_records,
+    page_args,
     profile_card,
     quality_name,
     release_card,
@@ -105,6 +105,30 @@ async def _resolve_series(
             raise ToolError(f"Series {series_id} is not in Sonarr")
         return series
     return _pick_series(as_dicts(await client.get("/series"), "Series"), show or "")
+
+
+async def _file_and_episodes(
+    client: ArrClient, episode_file_id: int
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """One episode file and the episodes it holds."""
+    found, held = await asyncio.gather(
+        client.get(f"/episodefile/{episode_file_id}"),
+        client.get("/episode", params={"episodeFileId": episode_file_id}),
+    )
+    if not isinstance(found, dict) or library_id(found) is None:
+        raise ToolError(f"Episode file {episode_file_id} is not in Sonarr")
+    return found, [item for item in held or [] if isinstance(item, dict)]
+
+
+async def _series_or_empty(client: ArrClient, series_id: Any) -> dict[str, Any]:
+    """The series for an id, or an empty dict when the id is missing or Sonarr fails."""
+    if not isinstance(series_id, int) or series_id <= 0:
+        return {}
+    try:
+        series = await client.get(f"/series/{series_id}")
+    except ToolError:
+        return {}
+    return series if isinstance(series, dict) else {}
 
 
 _FILE_SORTS = {"episode", "size"}
@@ -184,15 +208,14 @@ def register_sonarr(
         matched = [item for item in series if matches(item, query, ("title",), ("tvdbId", "id"))]
         if order == "size":
             matched.sort(key=lambda item: -_size_on_disk(item))
-        page = matched[:capped]
-        return {
-            "total": len(series),
-            "matched": len(matched),
-            "matchedSizeGiB": gib(sum(_size_on_disk(item) for item in matched)),
-            "returned": len(page),
-            "truncated": len(page) < len(matched),
-            "series": table_rows([series_card(item) for item in page]),
-        }
+        return capped_table(
+            matched,
+            capped,
+            "series",
+            series_card,
+            total=len(series),
+            matchedSizeGiB=gib(sum(_size_on_disk(item) for item in matched)),
+        )
 
     @mcp.tool(annotations=READ)
     async def sonarr_lookup_series(term: str, limit: int | None = None) -> dict[str, Any]:
@@ -203,13 +226,7 @@ def register_sonarr(
         found = as_dicts(
             await client.get("/series/lookup", params={"term": term.strip()}), "Lookup"
         )
-        page = found[:capped]
-        return {
-            "matched": len(found),
-            "returned": len(page),
-            "truncated": len(page) < len(found),
-            "results": table_rows([series_lookup_card(item) for item in page]),
-        }
+        return capped_table(found, capped, "results", series_lookup_card)
 
     @mcp.tool(annotations=READ)
     async def sonarr_list_quality_profiles() -> dict[str, Any]:
@@ -224,11 +241,12 @@ def register_sonarr(
     @mcp.tool(annotations=READ)
     async def sonarr_queue(page: int | None = None, page_size: int | None = None) -> dict[str, Any]:
         """Read-only. Items in the Sonarr download queue."""
+        page_n, size_n = page_args(page, page_size)
         return await download_queue(
             client,
             parent_key="series",
-            page=clamp_int(page, default=1, upper=1000, label="page"),
-            page_size=clamp_int(page_size, default=20, upper=50, label="page_size"),
+            page=page_n,
+            page_size=size_n,
             include_param="includeSeries",
             extra_params={"includeEpisode": True},
         )
@@ -238,24 +256,16 @@ def register_sonarr(
         page: int | None = None, page_size: int | None = None
     ) -> dict[str, Any]:
         """Read-only. Monitored episodes that are wanted and still missing a file."""
-        page_n = clamp_int(page, default=1, upper=1000, label="page")
-        size_n = clamp_int(page_size, default=20, upper=50, label="page_size")
-        payload = await client.get(
-            "/wanted/missing",
-            params={
-                "page": page_n,
-                "pageSize": size_n,
-                "sortKey": "airDateUtc",
-                "sortDirection": "descending",
-                "includeSeries": True,
-                "monitored": True,
-            },
-        )
-        records, paging = page_records(payload)
-        return {
-            **paging,
-            "episodes": table_rows([missing_episode(item) for item in records], first_row(paging)),
+        page_n, size_n = page_args(page, page_size)
+        params = {
+            "page": page_n,
+            "pageSize": size_n,
+            "sortKey": "airDateUtc",
+            "sortDirection": "descending",
+            "includeSeries": True,
+            "monitored": True,
         }
+        return await paged_cards(client, "/wanted/missing", params, "episodes", missing_episode)
 
     @mcp.tool(annotations=READ)
     async def sonarr_calendar(
@@ -405,10 +415,12 @@ def register_sonarr(
         capped = clamp_int(limit, default=100, upper=500, label="limit")
         series = await _resolve_series(client, show, series_id)
         found_id = library_id(series)
-        files = as_dicts(
-            await client.get("/episodefile", params={"seriesId": found_id}), "Episode files"
+        files_payload, episodes_payload = await asyncio.gather(
+            client.get("/episodefile", params={"seriesId": found_id}),
+            client.get("/episode", params={"seriesId": found_id}),
         )
-        episodes = as_dicts(await client.get("/episode", params={"seriesId": found_id}), "Episodes")
+        files = as_dicts(files_payload, "Episode files")
+        episodes = as_dicts(episodes_payload, "Episodes")
         by_file = _files_by_episode(episodes)
         if season_number is not None:
             files = [item for item in files if item.get("seasonNumber") == season_number]
@@ -588,22 +600,10 @@ def register_sonarr(
                 sonarr_large_episode_files.
             search_after: Queue a search for the episode after the delete.
         """
-        log_write("sonarr_delete_episode_file")
-        found = await client.get(f"/episodefile/{episode_file_id}")
-        if not isinstance(found, dict) or library_id(found) is None:
-            raise ToolError(f"Episode file {episode_file_id} is not in Sonarr")
-        episodes = await client.get("/episode", params={"episodeFileId": episode_file_id})
-        episodes = episodes if isinstance(episodes, list) else []
-        card = episode_file_card(found, [item for item in episodes if isinstance(item, dict)])
-        series_title = None
+        found, episodes = await _file_and_episodes(client, episode_file_id)
+        card = episode_file_card(found, episodes)
         series_id = found.get("seriesId")
-        if isinstance(series_id, int) and series_id > 0:
-            try:
-                series = await client.get(f"/series/{series_id}")
-            except ToolError:
-                series = None
-            if isinstance(series, dict):
-                series_title = series.get("title")
+        series_title = (await _series_or_empty(client, series_id)).get("title")
         await client.delete(f"/episodefile/{episode_file_id}")
         result = drop_none(
             {
@@ -613,33 +613,19 @@ def register_sonarr(
                 "seriesId": series_id,
             }
         )
-        episode_ids = sorted(
-            {item["id"] for item in episodes if isinstance(item, dict) and library_id(item)}
-        )
+        episode_ids = sorted({item["id"] for item in episodes if library_id(item)})
         if not search_after:
             result["note"] = "The episode stays monitored, so Sonarr may download it again."
             return result
         if not episode_ids:
             return {**result, "searchQueued": False, "note": "Sonarr named no episodes to search"}
-        queued = await client.post(
-            "/command", json={"name": "EpisodeSearch", "episodeIds": episode_ids}
-        )
-        command = command_card(queued if isinstance(queued, dict) else {})
+        command = await run_command(client, {"name": "EpisodeSearch", "episodeIds": episode_ids})
         return {
             **result,
             "searchQueued": True,
             "episodeIds": episode_ids,
             "commandId": command.get("commandId"),
         }
-
-    async def _file_and_episodes(
-        episode_file_id: int,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        found = await client.get(f"/episodefile/{episode_file_id}")
-        if not isinstance(found, dict) or library_id(found) is None:
-            raise ToolError(f"Episode file {episode_file_id} is not in Sonarr")
-        held = await client.get("/episode", params={"episodeFileId": episode_file_id})
-        return found, [item for item in held or [] if isinstance(item, dict)]
 
     @mcp.tool(annotations=READ)
     async def sonarr_episode_releases(
@@ -684,7 +670,7 @@ def register_sonarr(
         capped = clamp_int(limit, default=25, upper=100, label="limit")
         current = None
         if episode_file_id is not None:
-            current, episodes = await _file_and_episodes(episode_file_id)
+            current, episodes = await _file_and_episodes(client, episode_file_id)
         else:
             episode = await client.get(f"/episode/{episode_id}")
             if not isinstance(episode, dict) or library_id(episode) is None:
@@ -695,13 +681,7 @@ def register_sonarr(
             raise ToolError("Sonarr named no episode for that file")
         first = episodes[0]
         series_id = first.get("seriesId") or (current or {}).get("seriesId")
-        series: dict[str, Any] = {}
-        if isinstance(series_id, int) and series_id > 0:
-            try:
-                fetched = await client.get(f"/series/{series_id}")
-            except ToolError:
-                fetched = None
-            series = fetched if isinstance(fetched, dict) else {}
+        series = await _series_or_empty(client, series_id)
         if current is not None:
             minutes = file_minutes(current, episodes, series.get("runtime"))
         else:
@@ -791,13 +771,12 @@ def register_sonarr(
             indexer_id: indexerId of the release, from sonarr_episode_releases.
             replace_episode_file_id: The large file this release replaces.
         """
-        log_write("sonarr_grab_release")
         if not guid or not guid.strip():
             raise ToolError("guid is required")
         old: dict[str, Any] | None = None
         old_episodes: list[dict[str, Any]] = []
         if replace_episode_file_id is not None:
-            old, old_episodes = await _file_and_episodes(replace_episode_file_id)
+            old, old_episodes = await _file_and_episodes(client, replace_episode_file_id)
         grabbed = await client.post("/release", json={"guid": guid, "indexerId": indexer_id})
         grabbed = grabbed if isinstance(grabbed, dict) else {}
         result: dict[str, Any] = {
@@ -836,21 +815,15 @@ def register_sonarr(
         page: int | None = None, page_size: int | None = None
     ) -> dict[str, Any]:
         """Read-only. Monitored episodes with a file below their quality profile's cutoff."""
-        payload = await client.get(
-            "/wanted/cutoff",
-            params={
-                "page": clamp_int(page, default=1, upper=1000, label="page"),
-                "pageSize": clamp_int(page_size, default=20, upper=50, label="page_size"),
-                "includeSeries": True,
-                "includeEpisodeFile": True,
-                "monitored": True,
-            },
-        )
-        records, paging = page_records(payload)
-        return {
-            **paging,
-            "episodes": table_rows([cutoff_episode(item) for item in records], first_row(paging)),
+        page_n, size_n = page_args(page, page_size)
+        params = {
+            "page": page_n,
+            "pageSize": size_n,
+            "includeSeries": True,
+            "includeEpisodeFile": True,
+            "monitored": True,
         }
+        return await paged_cards(client, "/wanted/cutoff", params, "episodes", cutoff_episode)
 
     @mcp.tool(annotations=WRITE)
     async def sonarr_blocklist_and_search(queue_id: int, force: bool = False) -> dict[str, Any]:
@@ -866,7 +839,6 @@ def register_sonarr(
             queue_id: queueId from sonarr_stuck_downloads.
             force: Replace the download even if it has no warning or error.
         """
-        log_write("sonarr_blocklist_and_search")
         records = await queue_details(client, {"includeSeries": True, "includeEpisode": True})
         record = find_queue_item(records, queue_id, "Sonarr")
         download_id = record.get("downloadId")
@@ -895,10 +867,8 @@ def register_sonarr(
                 "queued": False,
                 "note": "Sonarr did not say which episodes these were",
             }
-        queued = await client.post(
-            "/command", json={"name": "EpisodeSearch", "episodeIds": episode_ids}
-        )
-        return {**command_card(queued if isinstance(queued, dict) else {}), **result}
+        queued = await run_command(client, {"name": "EpisodeSearch", "episodeIds": episode_ids})
+        return {**queued, **result}
 
     @mcp.tool(annotations=WRITE)
     async def sonarr_set_monitored(
@@ -916,7 +886,6 @@ def register_sonarr(
             monitored: True to monitor, false to stop.
             season_number: Season to change, such as 2. Omit for the whole series.
         """
-        log_write("sonarr_set_monitored")
         series = await client.get(f"/series/{series_id}")
         if not isinstance(series, dict) or library_id(series) is None:
             raise ToolError(f"Series {series_id} is not in Sonarr")
@@ -975,7 +944,6 @@ def register_sonarr(
             monitor: Seasons to monitor: all, future, missing, existing, recent, pilot, firstSeason, lastSeason, or none.
             search_for_missing: Search for missing episodes after adding.
         """
-        log_write("sonarr_add_series")
         mode = (monitor or "all").strip()
         if mode not in _MONITOR:
             allowed = ", ".join(sorted(_MONITOR))
@@ -997,8 +965,11 @@ def register_sonarr(
                 "year": match.get("year"),
                 "tvdbId": tvdb_id,
             }
-        profiles = as_dicts(await client.get("/qualityprofile"), "Quality profiles")
-        folders = as_dicts(await client.get("/rootfolder"), "Root folders")
+        profiles_payload, folders_payload = await asyncio.gather(
+            client.get("/qualityprofile"), client.get("/rootfolder")
+        )
+        profiles = as_dicts(profiles_payload, "Quality profiles")
+        folders = as_dicts(folders_payload, "Root folders")
         profile = choose_profile(
             profiles, quality_profile_id, default_profile, "SONARR_DEFAULT_QUALITY_PROFILE"
         )
@@ -1048,7 +1019,6 @@ def register_sonarr(
         Args:
             show: Series title, such as The Wire.
         """
-        log_write("sonarr_search_missing")
         if not show or not show.strip():
             raise ToolError("show is required")
         series = _pick_series(as_dicts(await client.get("/series"), "Series"), show)
@@ -1079,13 +1049,10 @@ def register_sonarr(
         }
         if not missing:
             return {"queued": False, **result}
-        queued = await client.post(
-            "/command",
-            json={"name": "EpisodeSearch", "episodeIds": [item["id"] for item in missing]},
+        queued = await run_command(
+            client, {"name": "EpisodeSearch", "episodeIds": [item["id"] for item in missing]}
         )
-        if not isinstance(queued, dict):
-            queued = {}
-        return {**command_card(queued), **result}
+        return {**queued, **result}
 
     @mcp.tool(annotations=WRITE)
     async def sonarr_search(
@@ -1094,16 +1061,12 @@ def register_sonarr(
         """WRITE: queue a Sonarr search for one series or one episode.
 
         This asks Sonarr to search for releases. It does not delete anything
-        or change settings.         Pass series_id or episode_id, and only one of them.
+        or change settings. Pass series_id or episode_id, and only one of them.
         """
-        log_write("sonarr_search")
         if (series_id is None) == (episode_id is None):
             raise ToolError("Pass exactly one of series_id or episode_id")
         if episode_id is not None:
             payload = {"name": "EpisodeSearch", "episodeIds": [episode_id]}
         else:
             payload = {"name": "SeriesSearch", "seriesId": series_id}
-        queued = await client.post("/command", json=payload)
-        if not isinstance(queued, dict):
-            queued = {}
-        return command_card(queued, seriesId=series_id, episodeId=episode_id)
+        return await run_command(client, payload, seriesId=series_id, episodeId=episode_id)

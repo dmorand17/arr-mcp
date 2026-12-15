@@ -1,5 +1,8 @@
 # Common commands. Run `just` to list them.
 
+# The app reads .env itself via --env-file, so just doesn't load it too.
+set dotenv-load := false
+
 env_file := if path_exists(".env") == "true" { "--env-file .env" } else { "" }
 
 default:
@@ -50,9 +53,9 @@ up:
 down:
     docker compose down
 
-# Follow the container logs
-logs:
-    docker compose logs -f arr-mcp
+# Follow the container logs (e.g. `just logs --since 10m`)
+logs *args:
+    docker compose logs -f {{args}} arr-mcp
 
 # Print a fresh random value for MCP_AUTH_TOKEN
 @token:

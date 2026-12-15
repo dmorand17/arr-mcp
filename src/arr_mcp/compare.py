@@ -173,7 +173,10 @@ async def compare_movies(
     unmonitored (no file, not monitored), excluded (on the import list
     exclusions) or notInLibrary.
     """
-    library = as_dicts(await client.get("/movie", timeout=LIBRARY_TIMEOUT), "Movies")
+    library_payload, (exclusions, exclusions_checked) = await asyncio.gather(
+        client.get("/movie", timeout=LIBRARY_TIMEOUT), _exclusions(client)
+    )
+    library = as_dicts(library_payload, "Movies")
     by_tmdb: dict[int, dict[str, Any]] = {}
     by_imdb: dict[str, dict[str, Any]] = {}
     for movie in library:
@@ -183,7 +186,6 @@ async def compare_movies(
             by_tmdb[tmdb] = movie
         if imdb is not None:
             by_imdb[imdb] = movie
-    exclusions, exclusions_checked = await _exclusions(client)
 
     def find(item: Wanted) -> dict[str, Any] | None:
         if item.tmdb_id is not None and item.tmdb_id in by_tmdb:

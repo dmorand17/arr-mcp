@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 
@@ -105,6 +106,32 @@ def clamp_int(value: int | None, *, default: int, upper: int, label: str) -> int
     if value < 1 or value > upper:
         raise ToolError(f"{label} must be from 1 to {upper}")
     return value
+
+
+def page_args(page: int | None, page_size: int | None) -> tuple[int, int]:
+    """Clamp the page and page_size arguments shared by the paged tools."""
+    return (
+        clamp_int(page, default=1, upper=1000, label="page"),
+        clamp_int(page_size, default=20, upper=50, label="page_size"),
+    )
+
+
+def capped_table(
+    items: list[dict[str, Any]],
+    cap: int,
+    key: str,
+    card: Callable[[dict[str, Any]], dict[str, Any]],
+    **extra: Any,
+) -> dict[str, Any]:
+    """The first cap items as a table, with the matched, returned and truncated counts."""
+    page = items[:cap]
+    return {
+        **extra,
+        "matched": len(items),
+        "returned": len(page),
+        "truncated": len(page) < len(items),
+        key: table_rows([card(item) for item in page]),
+    }
 
 
 def calendar_range(
@@ -576,7 +603,7 @@ def status_card(app: str, status: dict[str, Any], health: list[dict[str, Any]]) 
 
 
 def command_card(payload: dict[str, Any] | None, **extra: Any) -> dict[str, Any]:
-    body = payload or {}
+    body = payload if isinstance(payload, dict) else {}
     return drop_none(
         {
             "queued": True,
