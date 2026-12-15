@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- `pick` in `radarr_movie_releases` and `sonarr_episode_releases` is now the smallest playable in-profile release among the newest 25, the newer one on a tie. It used to be the smallest in-profile release of any age, which could be an old copy or AV1. Releases whose name says AV1 or VVC are skipped, since many players can't play them; H.264 and HEVC/x265 (10-bit included) count as playable. `pick_from_newest` sets how many of the newest releases it looks at (default 25, at most 100), and `UNPLAYABLE_CODECS` in `formatting.py` sets which codecs it skips. With none playable in that window, there is no `pick` and a note says to look further back.
+
+### Added
+- Release rows carry `codec` (AV1, VVC, HEVC or H.264, read from the release name) and `playable`, and the result carries `pickRule`, the pick rule in words.
+
 ## [0.5.0] - 2026-12-15
 
 ### Added
