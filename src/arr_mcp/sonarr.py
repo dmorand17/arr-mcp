@@ -18,6 +18,7 @@ from arr_mcp.api import (
     find_queue_item,
     import_history,
     paged_cards,
+    profile_or_empty,
     quality_profiles,
     queue_details,
     remove_and_blocklist,
@@ -51,11 +52,16 @@ from arr_mcp.formatting import (
     missing_episode,
     page_args,
     profile_card,
+    profile_release_card,
+    profile_rules,
     quality_name,
-    release_card,
+    release_in_profile,
+    release_order,
+    release_sort_key,
     season_card,
     series_card,
     series_lookup_card,
+    smallest_pick,
     table_rows,
     truncate,
 )
@@ -634,24 +640,31 @@ def register_sonarr(
         gib_per_hour: float = DEFAULT_GIB_PER_HOUR,
         max_size_gib: float | None = None,
         include_larger: bool = False,
+        sort: str = "age",
+        include_outside_profile: bool = False,
         limit: int | None = None,
     ) -> dict[str, Any]:
-        """Read-only. Releases the indexers offer for one episode, with sizes.
+        """Read-only. Releases the indexers offer for one episode, newest first, with the smallest pick.
 
         Answers "is there a smaller copy of this episode to download". Pass
         episode_file_id (from sonarr_episode_files or
         sonarr_large_episode_files) to replace a file on disk, or episode_id
         for an episode with no file; not both. Sonarr searches its indexers,
-        which can take a minute. Grabs nothing. By default only releases
-        under the large limit are listed: gib_per_hour per hour of runtime
-        (4 GiB for an hour, 2 GiB for 30 minutes), or max_size_gib as one
-        flat size. Season packs are left out. Rows come best first by
-        Sonarr's quality ranking, then custom format score, then seeders,
-        and each has the release name, size in GiB, GiB per hour, quality,
-        protocol, indexer, seeders, age in days and Sonarr's first reason
-        for not grabbing it on its own. Hand the guid and indexerId of the
-        row the user picks to sonarr_grab_release soon after: Sonarr only
-        keeps search results for a short while.
+        which can take a minute. Grabs nothing. A release is inProfile when
+        the series' quality profile allows its quality and its custom format
+        score meets the profile's minimum, and fits when it is under the
+        large limit: gib_per_hour per hour of runtime (4 GiB for an hour,
+        2 GiB for 30 minutes), or max_size_gib as one flat size. By default
+        only releases that are both are listed. Season packs are left out.
+        Rows come newest first (sort=age), smallest first (sort=size) or
+        best first by Sonarr's quality ranking (sort=quality). Each has the
+        release name, size in GiB, GiB per hour, inProfile,
+        smallerThanCurrent, fits, quality, protocol, indexer, seeders, age
+        in days and Sonarr's first reason for not grabbing it on its own.
+        pick is the smallest in-profile release, with its row number: offer
+        that one first. Hand the guid and indexerId of the row the user
+        picks to sonarr_grab_release soon after: Sonarr only keeps search
+        results for a short while.
 
         Args:
             episode_file_id: The file to find a smaller copy of.
@@ -659,6 +672,8 @@ def register_sonarr(
             gib_per_hour: GiB per hour of runtime under which a release fits. Default 4.
             max_size_gib: A flat size in GiB instead, such as 3.
             include_larger: Also list releases over the limit, after the ones that fit.
+            sort: age (newest first, the default), size (smallest first) or quality.
+            include_outside_profile: Also list releases the profile does not allow, after the rest.
             limit: Most releases to return. Default 25, at most 100.
         """
         if (episode_file_id is None) == (episode_id is None):
@@ -667,6 +682,7 @@ def register_sonarr(
             raise ToolError("gib_per_hour must be more than 0")
         if max_size_gib is not None and max_size_gib <= 0:
             raise ToolError("max_size_gib must be more than 0")
+        order = release_order(sort)
         capped = clamp_int(limit, default=25, upper=100, label="limit")
         current = None
         if episode_file_id is not None:
@@ -694,29 +710,47 @@ def register_sonarr(
             if max_size_gib is not None
             else large_limit_bytes(minutes, gib_per_hour)
         )
-        found = as_dicts(
-            await client.get(
+        profile, payload = await asyncio.gather(
+            profile_or_empty(client, series.get("qualityProfileId")),
+            client.get(
                 "/release", params={"episodeId": library_id(first)}, timeout=_RELEASE_TIMEOUT
             ),
-            "Releases",
         )
+        allowed, min_score, profile_name = profile_rules(profile)
+        found = as_dicts(payload, "Releases")
         singles = [item for item in found if not item.get("fullSeason")]
-        cards = [(item, release_card(item, limit_bytes, minutes)) for item in singles]
-        fitting = [pair for pair in cards if pair[1].get("fits")]
-        kept = cards if include_larger else fitting
-
-        def rank(pair: tuple[dict[str, Any], dict[str, Any]]) -> tuple[Any, ...]:
-            item, card = pair
-            return (
-                not card.get("fits"),
-                -(item.get("qualityWeight") or 0),
-                -(item.get("customFormatScore") or 0),
-                -(item.get("seeders") or 0),
-                -(item.get("size") or 0),
+        current_size = (current or {}).get("size") or None
+        cards = [
+            (
+                item,
+                profile_release_card(
+                    item,
+                    minutes,
+                    release_in_profile(item, allowed, min_score),
+                    current_size,
+                    limit_bytes,
+                ),
             )
-
-        kept.sort(key=rank)
+            for item in singles
+        ]
+        fitting = [pair for pair in cards if pair[1].get("fits")]
+        in_profile = [pair for pair in cards if pair[1]["inProfile"]]
+        kept = [
+            pair
+            for pair in cards
+            if (include_outside_profile or pair[1]["inProfile"])
+            and (include_larger or pair[1].get("fits"))
+        ]
+        kept.sort(
+            key=lambda pair: (
+                not pair[1]["inProfile"],
+                not pair[1].get("fits"),
+                *release_sort_key(pair[0], order),
+            )
+        )
         page = kept[:capped]
+        rows = table_rows([card for _, card in page])
+        pick = smallest_pick(in_profile, page, rows)
         result = drop_none(
             {
                 "series": series.get("title"),
@@ -724,6 +758,8 @@ def register_sonarr(
                 "title": " / ".join(str(e["title"]) for e in episodes if e.get("title")) or None,
                 "runtimeMinutes": minutes,
                 "limitGiB": gib(limit_bytes),
+                "qualityProfile": profile_name,
+                "minFormatScore": min_score or None,
                 "current": (
                     {
                         key: value
@@ -738,15 +774,22 @@ def register_sonarr(
                 "releasesFound": len(found),
                 "seasonPacksSkipped": (len(found) - len(singles)) or None,
                 "fitting": len(fitting),
+                "inProfile": len(in_profile),
+                "sort": order,
+                "pick": pick,
                 "returned": len(page),
                 "truncated": len(page) < len(kept),
-                "releases": table_rows([card for _, card in page]),
+                "releases": rows,
             }
         )
-        if not fitting:
+        if not in_profile:
+            result["note"] = "No release fits the quality profile right now."
+        elif not fitting:
             result["note"] = (
                 "No release under the limit right now. Sonarr can be asked again later."
             )
+        elif pick and pick.get("smallerThanCurrent") is False:
+            result["note"] = "No in-profile release is smaller than the file on disk."
         return result
 
     @mcp.tool(annotations=DELETE)

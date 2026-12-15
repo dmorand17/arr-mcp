@@ -843,3 +843,170 @@ def release_card(
             "indexerId": release.get("indexerId"),
         }
     )
+
+
+def movie_file_card(movie: dict[str, Any], movie_file: dict[str, Any] | None) -> dict[str, Any]:
+    """One movie's file: size, GiB per hour of runtime and what is in it."""
+    movie_file = movie_file or {}
+    media = movie_file.get("mediaInfo") if isinstance(movie_file.get("mediaInfo"), dict) else {}
+    minutes = runtime_minutes(media, movie.get("runtime"))
+    size = movie_file.get("size")
+    if not (isinstance(size, int | float) and size > 0):
+        size = movie.get("sizeOnDisk")
+    size_gib = gib(size) if isinstance(size, int | float) and size > 0 else None
+    per_hour = round(size_gib * 60 / minutes, 2) if size_gib is not None and minutes else None
+    return drop_none(
+        {
+            "title": movie.get("title"),
+            "year": movie.get("year"),
+            "sizeGiB": size_gib,
+            "runtimeMinutes": minutes,
+            "gibPerHour": per_hour,
+            "quality": quality_name(movie_file),
+            "resolution": media.get("resolution"),
+            "videoCodec": media.get("videoCodec"),
+            "releaseGroup": movie_file.get("releaseGroup") or None,
+            "dateAdded": movie_file.get("dateAdded"),
+            "relativePath": movie_file.get("relativePath"),
+            "movieId": movie.get("id"),
+            "movieFileId": movie_file.get("id"),
+        }
+    )
+
+
+def profile_quality_ids(profile: dict[str, Any]) -> set[int]:
+    """Ids of the qualities a quality profile allows, groups included."""
+    allowed: set[int] = set()
+
+    def walk(items: Any, parent_allowed: bool) -> None:
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            ok = parent_allowed or bool(item.get("allowed"))
+            quality = item.get("quality")
+            if ok and isinstance(quality, dict) and isinstance(quality.get("id"), int):
+                allowed.add(quality["id"])
+            walk(item.get("items"), ok)
+
+    walk(profile.get("items"), False)
+    return allowed
+
+
+def release_quality_id(release: dict[str, Any]) -> int | None:
+    quality = release.get("quality")
+    inner = quality.get("quality") if isinstance(quality, dict) else None
+    value = inner.get("id") if isinstance(inner, dict) else None
+    return value if isinstance(value, int) else None
+
+
+def age_minutes(release: dict[str, Any]) -> float:
+    """How old a release is, in minutes. Unknown ages sort last."""
+    for key, scale in (("ageMinutes", 1), ("ageHours", 60), ("age", 1440)):
+        value = release.get(key)
+        if isinstance(value, int | float):
+            return float(value) * scale
+    return float("inf")
+
+
+def profile_release_card(
+    release: dict[str, Any],
+    minutes: int | None,
+    in_profile: bool,
+    current_size: float | None = None,
+    limit_bytes: float | None = None,
+) -> dict[str, Any]:
+    """One release with its fit to the quality profile and, with a limit, to the size limit."""
+    card = release_card(release, limit_bytes or float("inf"), minutes)
+    if limit_bytes is None:
+        card.pop("fits", None)
+    size = release.get("size")
+    smaller = None
+    if current_size and isinstance(size, int | float) and size > 0:
+        smaller = size < current_size
+    extra = drop_none({"inProfile": in_profile, "smallerThanCurrent": smaller})
+    ordered: dict[str, Any] = {}
+    for key, value in card.items():
+        ordered[key] = value
+        if key == "gibPerHour":
+            ordered.update(extra)
+    for key, value in extra.items():
+        ordered.setdefault(key, value)
+    return ordered
+
+
+RELEASE_SORTS = ("age", "size", "quality")
+"""age: newest first (the default). size: smallest first. quality: the app's quality ranking."""
+
+
+def release_order(sort: str | None) -> str:
+    order = (sort or "age").strip().lower()
+    if order not in RELEASE_SORTS:
+        raise ToolError(f"sort must be one of: {', '.join(RELEASE_SORTS)}")
+    return order
+
+
+def profile_rules(profile: Any) -> tuple[set[int], int, str | None]:
+    """Allowed quality ids, the minimum custom format score and the profile's name."""
+    profile = profile if isinstance(profile, dict) else {}
+    score = profile.get("minFormatScore")
+    return (
+        profile_quality_ids(profile),
+        score if isinstance(score, int) else 0,
+        profile.get("name"),
+    )
+
+
+def release_in_profile(release: dict[str, Any], allowed: set[int], min_score: int) -> bool:
+    """True when the profile allows the release's quality and its custom format score.
+
+    With no profile to go by (allowed is empty), every quality counts as allowed.
+    """
+    score = release.get("customFormatScore")
+    score = score if isinstance(score, int) else 0
+    quality_ok = not allowed or release_quality_id(release) in allowed
+    return quality_ok and score >= min_score
+
+
+def release_size(release: dict[str, Any]) -> float:
+    """Size in bytes. Unknown sizes sort last."""
+    size = release.get("size")
+    return float(size) if isinstance(size, int | float) and size > 0 else float("inf")
+
+
+def release_sort_key(release: dict[str, Any], order: str) -> tuple[Any, ...]:
+    """Newest first for age, smallest first for size, best first for quality."""
+    if order == "size":
+        return (release_size(release), age_minutes(release))
+    if order == "quality":
+        return (
+            -(release.get("qualityWeight") or 0),
+            -(release.get("customFormatScore") or 0),
+            -(release.get("seeders") or 0),
+            release_size(release),
+        )
+    return (age_minutes(release), release_size(release))
+
+
+def smallest_pick(
+    candidates: list[tuple[dict[str, Any], dict[str, Any]]],
+    page: list[tuple[dict[str, Any], dict[str, Any]]],
+    rows: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """The smallest in-profile release, newest on a tie, with its row number if listed."""
+    sized = [pair for pair in candidates if release_size(pair[0]) != float("inf")]
+    if not sized:
+        return None
+    item, card = min(sized, key=lambda pair: (release_size(pair[0]), age_minutes(pair[0])))
+    number = next((rows[i]["#"] for i, pair in enumerate(page) if pair[0] is item), None)
+    keys = (
+        "release",
+        "sizeGiB",
+        "gibPerHour",
+        "quality",
+        "ageDays",
+        "smallerThanCurrent",
+        "fits",
+        "guid",
+        "indexerId",
+    )
+    return drop_none({"#": number, **{key: card.get(key) for key in keys}})

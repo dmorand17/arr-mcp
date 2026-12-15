@@ -69,7 +69,9 @@ async def test_releases_list_smaller_copies_best_first_and_numbered():
             return_value=httpx.Response(200, json=RELEASES)
         )
         async with Client(server_for(radarr=None)) as client:
-            data = await tool_data(client, "sonarr_episode_releases", {"episode_file_id": 12})
+            data = await tool_data(
+                client, "sonarr_episode_releases", {"episode_file_id": 12, "sort": "quality"}
+            )
     assert search.calls[0].request.url.params["episodeId"] == "2"
     assert data["series"] == "The Sopranos"
     assert data["episode"] == "S01E02"
@@ -102,10 +104,14 @@ async def test_releases_can_include_larger_and_take_an_episode_or_flat_size():
         router.get(f"{SONARR}/release").mock(return_value=httpx.Response(200, json=RELEASES))
         async with Client(server_for(radarr=None)) as client:
             half_hour = await tool_data(
-                client, "sonarr_episode_releases", {"episode_id": 2, "include_larger": True}
+                client,
+                "sonarr_episode_releases",
+                {"episode_id": 2, "include_larger": True, "sort": "quality"},
             )
             flat = await tool_data(
-                client, "sonarr_episode_releases", {"episode_id": 2, "max_size_gib": 3.05}
+                client,
+                "sonarr_episode_releases",
+                {"episode_id": 2, "max_size_gib": 3.05, "sort": "quality"},
             )
     assert half_hour["limitGiB"] == 2.0
     assert [row["release"] for row in half_hour["releases"]] == [
@@ -203,3 +209,102 @@ async def test_grab_failure_deletes_nothing_and_plain_grab_keeps_files():
         "indexer": "Indexer",
         "protocol": "torrent",
     }
+
+
+PROFILE = {
+    "id": 6,
+    "name": "MyProfile",
+    "minFormatScore": 0,
+    "items": [
+        {"quality": {"id": 7, "name": "Remux-1080p"}, "allowed": False, "items": []},
+        {"quality": {"id": 3, "name": "WEBDL-1080p"}, "allowed": True, "items": []},
+        {
+            "id": 1001,
+            "name": "WEB 720p",
+            "allowed": True,
+            "items": [{"quality": {"id": 5, "name": "WEBDL-720p"}, "allowed": True}],
+        },
+    ],
+}
+
+
+def aged(title, size_gib, quality_id, age_hours, **extra):
+    names = {7: "Remux-1080p", 3: "WEBDL-1080p", 5: "WEBDL-720p", 9: "HDTV-480p"}
+    item = release(title, size_gib, 10, quality=names[quality_id], **extra)
+    item["quality"]["quality"]["id"] = quality_id
+    item["ageHours"] = age_hours
+    item["age"] = age_hours // 24
+    return item
+
+
+AGED = [
+    aged("Old.Small.1080p", 1.5, 3, 900),
+    aged("New.Remux", 3.0, 7, 2),
+    aged("New.1080p", 3.5, 3, 5),
+    aged("Mid.720p", 0.9, 5, 50),
+    aged("Too.Big.1080p", 6.0, 3, 1),
+]
+
+
+async def test_releases_default_to_newest_in_profile_with_the_smallest_pick():
+    with respx.mock() as router:
+        router.get(f"{SONARR}/episodefile/12").mock(return_value=httpx.Response(200, json=FILE))
+        router.get(f"{SONARR}/episode", params={"episodeFileId": "12"}).mock(
+            return_value=httpx.Response(200, json=[EPISODE])
+        )
+        router.get(f"{SONARR}/series/207").mock(
+            return_value=httpx.Response(200, json={**SERIES, "qualityProfileId": 6})
+        )
+        router.get(f"{SONARR}/qualityprofile/6").mock(
+            return_value=httpx.Response(200, json=PROFILE)
+        )
+        router.get(f"{SONARR}/release").mock(return_value=httpx.Response(200, json=AGED))
+        async with Client(server_for(radarr=None)) as client:
+            data = await tool_data(client, "sonarr_episode_releases", {"episode_file_id": 12})
+            wide = await tool_data(
+                client,
+                "sonarr_episode_releases",
+                {"episode_file_id": 12, "include_outside_profile": True, "include_larger": True},
+            )
+    assert data["qualityProfile"] == "MyProfile"
+    assert data["sort"] == "age"
+    assert data["inProfile"] == 4
+    rows = data["releases"]
+    assert [row["release"] for row in rows] == ["New.1080p", "Mid.720p", "Old.Small.1080p"]
+    assert all(row["inProfile"] and row["fits"] for row in rows)
+    assert rows[0]["smallerThanCurrent"] is True
+    assert data["pick"]["release"] == "Mid.720p"
+    assert data["pick"]["#"] == 2
+    assert data["pick"]["guid"] == "guid-Mid.720p"
+    assert [row["release"] for row in wide["releases"]] == [
+        "New.1080p",
+        "Mid.720p",
+        "Old.Small.1080p",
+        "Too.Big.1080p",
+        "New.Remux",
+    ]
+    assert wide["releases"][-1]["inProfile"] is False
+
+
+async def test_releases_sort_by_size_and_refuse_an_unknown_sort():
+    with respx.mock(assert_all_called=False) as router:
+        mock_file(router)
+        router.get(f"{SONARR}/release").mock(return_value=httpx.Response(200, json=AGED))
+        async with Client(server_for(radarr=None)) as client:
+            data = await tool_data(
+                client, "sonarr_episode_releases", {"episode_file_id": 12, "sort": "size"}
+            )
+            bad = await client.call_tool(
+                "sonarr_episode_releases",
+                {"episode_file_id": 12, "sort": "seeders"},
+                raise_on_error=False,
+            )
+    # No quality profile on the series, so every quality counts as in profile.
+    assert [row["release"] for row in data["releases"]] == [
+        "Mid.720p",
+        "Old.Small.1080p",
+        "New.Remux",
+        "New.1080p",
+    ]
+    assert data["pick"]["#"] == 1
+    assert bad.is_error
