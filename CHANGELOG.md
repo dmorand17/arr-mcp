@@ -6,9 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
+### Added
+- `sonarr_season_picks` picks a release for every missing episode of a season from one Sonarr season search, which takes about 15 seconds, instead of one search per episode. It applies the same rule as `sonarr_episode_releases` to each episode (the smallest playable in-profile release among the newest 25, the newer one on a tie), and `min_size_gib` ignores smaller releases. Each row has the episode, how many releases were found and eligible, and the pick with its `guid` and `indexerId`. Season packs and releases that hold several episodes are not considered.
+- `sonarr_grab_releases` downloads up to 25 picks in one call, each given as a `guid` and an `indexer_id`. One failing release, such as an expired search result, does not stop the rest. It never deletes a file.
+
+### Changed
+- Uvicorn's access log lines are written only for failed requests (HTTP 400 and up). A successful request repeated the tool call's own log line and showed only the Docker bridge address.
+
+## [0.5.1] - 2026-12-15
+
 ### Changed
 - `pick` in `radarr_movie_releases` and `sonarr_episode_releases` is now the smallest playable in-profile release among the newest 25, the newer one on a tie. It used to be the smallest in-profile release of any age, which could be an old copy or AV1. Releases whose name says AV1 or VVC are skipped, since many players can't play them; H.264 and HEVC/x265 (10-bit included) count as playable. `pick_from_newest` sets how many of the newest releases it looks at (default 25, at most 100), and `UNPLAYABLE_CODECS` in `formatting.py` sets which codecs it skips. With none playable in that window, there is no `pick` and a note says to look further back.
-- Uvicorn's access log lines are written only for failed requests (HTTP 400 and up). A successful request repeated the tool call's own log line and showed only the Docker bridge address.
 
 ### Added
 - Release rows carry `codec` (AV1, VVC, HEVC or H.264, read from the release name) and `playable`, and the result carries `pickRule`, the pick rule in words.

@@ -59,6 +59,7 @@ from arr_mcp.formatting import (
     quality_name,
     release_in_profile,
     release_order,
+    release_size,
     release_sort_key,
     season_card,
     series_card,
@@ -128,6 +129,20 @@ async def _file_and_episodes(
     return found, [item for item in held or [] if isinstance(item, dict)]
 
 
+def _grabbed_card(grabbed: Any) -> dict[str, Any]:
+    """What Sonarr says it sent to the download client."""
+    body = grabbed if isinstance(grabbed, dict) else {}
+    return drop_none(
+        {
+            "release": truncate(body.get("title"), 120),
+            "sizeGiB": gib(body.get("size")) if body.get("size") else None,
+            "quality": quality_name(body),
+            "indexer": body.get("indexer"),
+            "protocol": body.get("protocol"),
+        }
+    )
+
+
 async def _series_or_empty(client: ArrClient, series_id: Any) -> dict[str, Any]:
     """The series for an id, or an empty dict when the id is missing or Sonarr fails."""
     if not isinstance(series_id, int) or series_id <= 0:
@@ -143,6 +158,9 @@ _FILE_SORTS = {"episode", "size"}
 _SERIES_SORTS = {"title", "size"}
 _SCAN_CONCURRENCY = 6
 _RELEASE_TIMEOUT = 120.0
+_GRAB_BATCH = 25
+_GRAB_CONCURRENCY = 4
+_PICK_KEYS = ("release", "sizeGiB", "quality", "codec", "ageDays", "guid", "indexerId")
 
 
 def _size_on_disk(series: dict[str, Any]) -> int:
@@ -808,6 +826,131 @@ def register_sonarr(
             result["note"] = "No in-profile release is smaller than the file on disk."
         return result
 
+    @mcp.tool(annotations=READ)
+    async def sonarr_season_picks(
+        season_number: int,
+        show: str | None = None,
+        series_id: int | None = None,
+        min_size_gib: float | None = None,
+        pick_from_newest: int | None = None,
+        include_with_files: bool = False,
+    ) -> dict[str, Any]:
+        """Read-only. One release pick for every missing episode of a season, in one search.
+
+        Answers "download season 2 of a show": Sonarr searches its indexers
+        once for the whole season (about 15 seconds, not one search per
+        episode) and this applies the same rule as sonarr_episode_releases to
+        each episode. Pass show (a title or part of one) or series_id, not
+        both. Grabs nothing. Each row has the episode, its title, how many
+        single-episode releases were found, how many of those the series'
+        quality profile allows (and min_size_gib does not rule out), and the
+        pick: the smallest of the newest pick_from_newest eligible releases
+        (25 by default) that is not AV1 or VVC, the newer one on a tie.
+        pickRule states the rule. An episode with no pick has null release
+        fields. Season packs and releases that hold several episodes are not
+        considered. Hand the picks' guid and indexerId to sonarr_grab_releases
+        soon after: Sonarr only keeps search results for a short while.
+
+        Args:
+            season_number: The season, such as 2. Use 0 for specials.
+            show: Series title, such as The Flight Attendant.
+            series_id: Sonarr series id from sonarr_list_series.
+            min_size_gib: Ignore releases smaller than this, such as 1.
+            pick_from_newest: How many of the newest eligible releases the pick looks at. Default 25, at most 100. Leave it unset unless the user named a number.
+            include_with_files: Also pick for episodes that already have a file.
+        """
+        if min_size_gib is not None and min_size_gib < 0:
+            raise ToolError("min_size_gib cannot be negative")
+        newest = clamp_int(
+            pick_from_newest, default=PICK_NEWEST, upper=100, label="pick_from_newest"
+        )
+        series = await _resolve_series(client, show, series_id)
+        found_id = library_id(series)
+        episodes = [
+            item
+            for item in as_dicts(
+                await client.get("/episode", params={"seriesId": found_id}), "Episodes"
+            )
+            if item.get("seasonNumber") == season_number
+        ]
+        if not episodes:
+            raise ToolError(f"{series.get('title')} has no season {season_number} in Sonarr")
+        wanted = sorted(
+            (item for item in episodes if include_with_files or not item.get("hasFile")),
+            key=lambda item: item.get("episodeNumber") or 0,
+        )
+        result: dict[str, Any] = {
+            "series": series.get("title"),
+            "seriesId": found_id,
+            "seasonNumber": season_number,
+            "episodes": len(wanted),
+        }
+        if not wanted:
+            return {**result, "note": "Every episode of this season already has a file."}
+        profile, payload = await asyncio.gather(
+            profile_or_empty(client, series.get("qualityProfileId")),
+            client.get(
+                "/release",
+                params={"seriesId": found_id, "seasonNumber": season_number},
+                timeout=_RELEASE_TIMEOUT,
+            ),
+        )
+        allowed, min_score, profile_name = profile_rules(profile)
+        found = as_dicts(payload, "Releases")
+        floor = None if min_size_gib is None else min_size_gib * 1024**3
+        series_runtime = series.get("runtime")
+        by_episode: dict[int, list[dict[str, Any]]] = {}
+        packs = multi = 0
+        for item in found:
+            numbers = item.get("episodeNumbers") or []
+            if item.get("fullSeason"):
+                packs += 1
+            elif len(numbers) == 1:
+                by_episode.setdefault(numbers[0], []).append(item)
+            else:
+                multi += 1
+        rows: list[dict[str, Any]] = []
+        for episode in wanted:
+            number = episode.get("episodeNumber")
+            runtime = episode.get("runtime")
+            minutes = runtime if isinstance(runtime, int) and runtime > 0 else series_runtime
+            offered = by_episode.get(number, [])
+            candidates = [
+                (item, profile_release_card(item, minutes, True))
+                for item in offered
+                if release_in_profile(item, allowed, min_score)
+                and (floor is None or release_size(item) >= floor)
+            ]
+            pick = smallest_pick(candidates, [], [], newest) or {}
+            rows.append(
+                {
+                    "episode": episode_code(season_number, number),
+                    "title": episode.get("title"),
+                    "episodeId": library_id(episode),
+                    "found": len(offered),
+                    "eligible": len(candidates),
+                    **{key: pick.get(key) for key in _PICK_KEYS},
+                }
+            )
+        picked = sum(1 for row in rows if row["guid"])
+        rule = pick_rule(newest)
+        if min_size_gib is not None:
+            rule += f" Releases under {min_size_gib:g} GiB are ignored."
+        return drop_none(
+            {
+                **result,
+                "qualityProfile": profile_name,
+                "minSizeGiB": min_size_gib,
+                "releasesFound": len(found),
+                "seasonPacksSkipped": packs or None,
+                "multiEpisodeSkipped": multi or None,
+                "picked": picked,
+                "noPick": len(rows) - picked,
+                "pickRule": rule,
+                "picks": table_rows(rows),
+            }
+        )
+
     @mcp.tool(annotations=DELETE)
     async def sonarr_grab_release(
         guid: str, indexer_id: int, replace_episode_file_id: int | None = None
@@ -838,18 +981,7 @@ def register_sonarr(
             old, old_episodes = await _file_and_episodes(client, replace_episode_file_id)
         grabbed = await client.post("/release", json={"guid": guid, "indexerId": indexer_id})
         grabbed = grabbed if isinstance(grabbed, dict) else {}
-        result: dict[str, Any] = {
-            "grabbed": True,
-            **drop_none(
-                {
-                    "release": truncate(grabbed.get("title"), 120),
-                    "sizeGiB": gib(grabbed.get("size")) if grabbed.get("size") else None,
-                    "quality": quality_name(grabbed),
-                    "indexer": grabbed.get("indexer"),
-                    "protocol": grabbed.get("protocol"),
-                }
-            ),
-        }
+        result: dict[str, Any] = {"grabbed": True, **_grabbed_card(grabbed)}
         if old is None:
             return result
         old_ids = {library_id(item) for item in old_episodes} - {None}
@@ -868,6 +1000,75 @@ def register_sonarr(
             }
         await client.delete(f"/episodefile/{replace_episode_file_id}")
         return {**result, "replaced": True, "deleted": card}
+
+    @mcp.tool(annotations=WRITE)
+    async def sonarr_grab_releases(releases: list[dict[str, Any]]) -> dict[str, Any]:
+        """WRITE: download several releases the user asked for, in one call.
+
+        Use it for the picks from sonarr_season_picks when the user asked to
+        download them. Each item is an object with the release's guid and its
+        indexer_id (the pick's indexerId). Sonarr sends each to the download
+        client. Up to 25 at a time. Nothing is deleted: to replace a file on
+        disk use sonarr_grab_release with replace_episode_file_id. One
+        release failing, such as a search result that has expired, does not
+        stop the others: its row says grabbed false and why. Do it soon
+        after the search, since Sonarr only keeps search results for a short
+        while.
+
+        Args:
+            releases: List of {"guid": "...", "indexer_id": 1}.
+        """
+        if not releases:
+            raise ToolError("releases is empty")
+        if len(releases) > _GRAB_BATCH:
+            raise ToolError(f"Pass at most {_GRAB_BATCH} releases at a time")
+        refs: list[tuple[str, int]] = []
+        for item in releases:
+            guid = item.get("guid") if isinstance(item, dict) else None
+            indexer = item.get("indexer_id") if isinstance(item, dict) else None
+            if not isinstance(guid, str) or not guid.strip() or not isinstance(indexer, int):
+                raise ToolError("Each release needs a guid and an integer indexer_id")
+            refs.append((guid, indexer))
+        if len({guid for guid, _ in refs}) != len(refs):
+            raise ToolError("Each release can be grabbed once per call")
+        gate = asyncio.Semaphore(_GRAB_CONCURRENCY)
+
+        async def grab(ref: tuple[str, int]) -> dict[str, Any]:
+            guid, indexer = ref
+            async with gate:
+                try:
+                    grabbed = await client.post(
+                        "/release", json={"guid": guid, "indexerId": indexer}
+                    )
+                except ToolError as exc:
+                    return {
+                        "grabbed": False,
+                        "release": None,
+                        "sizeGiB": None,
+                        "quality": None,
+                        "indexer": None,
+                        "guid": guid,
+                        "error": str(exc),
+                    }
+            card = _grabbed_card(grabbed)
+            return {
+                "grabbed": True,
+                "release": card.get("release"),
+                "sizeGiB": card.get("sizeGiB"),
+                "quality": card.get("quality"),
+                "indexer": card.get("indexer"),
+                "guid": guid,
+                "error": None,
+            }
+
+        rows = list(await asyncio.gather(*(grab(ref) for ref in refs)))
+        done = sum(1 for row in rows if row["grabbed"])
+        return {
+            "requested": len(rows),
+            "grabbed": done,
+            "failed": len(rows) - done,
+            "releases": table_rows(rows),
+        }
 
     @mcp.tool(annotations=READ)
     async def sonarr_cutoff_unmet(

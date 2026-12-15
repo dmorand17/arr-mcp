@@ -76,6 +76,8 @@ When adding without a profile or folder, `*_DEFAULT_QUALITY_PROFILE` and `*_DEFA
 | `sonarr_blocklist_and_search` | `radarr_blocklist_and_search` | **Write** | Remove one stuck download, blocklist it, search again |
 | `sonarr_set_monitored` | `radarr_set_monitored` | **Write** | Turn monitoring on or off for a series, a season or a movie |
 | `sonarr_delete_episode_file` | | **Write, destructive** | Delete one episode file from disk by `episodeFileId`; `search_after` queues a re-download |
+| `sonarr_season_picks` | | Read | One pick for every missing episode of a season from a single Sonarr season search: the smallest playable in-profile release among the newest 25, with an optional `min_size_gib` |
+| `sonarr_grab_releases` | | **Write** | Download up to 25 picks (`guid` and `indexer_id`) in one call; never deletes anything |
 | `sonarr_grab_release` | `radarr_grab_release` | **Write, destructive** | Download the release you picked by `guid` and `indexerId`; `replace_episode_file_id` or `replace_movie_file_id` deletes the large file once the app accepts the grab, so the smaller copy imports in its place |
 | | `radarr_delete_movie_file` | **Write, destructive** | Delete one movie file from disk by `movieFileId`; `search_after` queues an automatic re-download |
 
