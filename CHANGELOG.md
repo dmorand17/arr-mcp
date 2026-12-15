@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-15
+
 ### Changed
 - The `limit` argument of `radarr_movie_releases` and `sonarr_episode_releases` says to leave it unset unless the user named a number, so clients stop asking for just 3 to 6 releases. The default is still 25.
 
