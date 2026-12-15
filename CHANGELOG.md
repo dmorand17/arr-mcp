@@ -6,7 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 ### Added
+- The server declares the project icon in its server info, as a 128 px PNG data URI, so clients that read MCP server icons can show it.
 - `radarr_largest_movies` lists the largest movie files in the library, top 25 by default, with size, runtime, GiB per hour, quality, resolution, codec, release group, `movieId` and `movieFileId`. `min_size_gib` keeps only files at least that big.
 - `radarr_movie_releases` lists the releases the indexers offer for one movie, newest first, or smallest first with `sort=size`. A release is `inProfile` when the movie's quality profile allows its quality and its custom format score meets the profile's minimum; by default only those are listed. Each row says whether it is smaller than the file on disk, and `pick` names the smallest in-profile release.
 - `radarr_grab_release` downloads one release by `guid` and `indexerId`. With `replace_movie_file_id` it deletes that file once Radarr accepts the grab, so a smaller copy can import in its place, and keeps the file when Radarr says the release is for another movie.
